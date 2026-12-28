@@ -144,7 +144,7 @@ def test_the_cut_paragraphs_have_the_lines_they_need(run, lang, lang_restored):
 
 
 def test_the_collector_sees_a_text_that_is_too_long(run, monkeypatch, lang_restored):
-    """(a check that checks: a locked mission with a huge label touches the name of the mission)"""
+    """(a check that checks: force the overlap normally avoided by the compact layout)"""
     i18n.set_lang("en")
     monkeypatch.setitem(i18n.T["story_locked"], "en", "LOCKED UNTIL SOMETHING VERY LONG HAPPENS IN THE STORY")
     g = run.game
@@ -152,6 +152,9 @@ def test_the_collector_sees_a_text_that_is_too_long(run, monkeypatch, lang_resto
     seen = Collector(monkeypatch)
     hub.pane, hub.map_index = "map", 0
     _draw(g, hub)
+    assert not any(p[0] == "touch" for p in seen.problems())
+    story._text(g.game_surface, g.font, "Mission", (255, 255, 255), 200, left=150)
+    story._text(g.game_surface, g.font, i18n.t("story_locked"), (255, 255, 255), 200, left=100)
     assert any(p[0] == "touch" for p in seen.problems())
 
 

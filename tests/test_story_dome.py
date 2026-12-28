@@ -126,7 +126,7 @@ def test_the_launch_spec_carries_the_waves():
     assert "waves" not in hub._launch_selected()                 # a one-wave mission has none
 
 
-def test_the_map_shows_a_cleared_dome_mission_as_done(run):
+def test_the_map_shows_a_cleared_dome_mission_as_done(run, monkeypatch):
     import pygame, story
     from i18n import t
     hub = _open(bestiary_s4=True)
@@ -140,6 +140,11 @@ def test_the_map_shows_a_cleared_dome_mission_as_done(run):
         seen.append(str(text))
         return real(surface, font, text, *a, **k)
 
+    fit = story._text_fit
+    def spy_fit(surface, font, text, *a, **k):
+        seen.append(str(text))
+        return fit(surface, font, text, *a, **k)
+    monkeypatch.setattr(story, '_text_fit', spy_fit)
     story._text = spy
     try:
         g = run.game

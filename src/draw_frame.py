@@ -791,7 +791,7 @@ def draw_fps_counter(game, playing=False):
         game._fps_display = int(round(game.clock.get_fps()))
     if playing:
         fps_surf = hud_display.text(game, f"{game._fps_display} FPS", 16, (120,220,120), 90)
-        game.game_surface.blit(fps_surf, (54, 82) if game.adventure else (BASE_WIDTH//2+99, 50))
+        game.game_surface.blit(fps_surf, (54, 82) if getattr(game, "adventure", None) else (BASE_WIDTH//2+99, 50))
         return
     fps_surf = game.text_cache.get(
         game.font, f"{getattr(game, '_fps_display', 0)} FPS", (120, 220, 120)

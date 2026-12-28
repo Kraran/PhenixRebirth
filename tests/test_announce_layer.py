@@ -101,7 +101,7 @@ def test_the_body_of_the_boss_saucer_does_not_draw_its_shots(run):
     g = run.game
     drawn = []
     boss = BossSaucer()
-    boss.use_art = False
+    boss.titane = None
     boss.cells, boss.decorations = [], []
     boss.boss = type("Core", (), {"draw": lambda self, surface: drawn.append("core")})()
     boss.bullets = [type("Shot", (), {"draw": lambda self, surface: drawn.append("shot")})()]

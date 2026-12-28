@@ -153,7 +153,15 @@ def core():
         u,v = flow(a,b)
         p,q = flow(b,a)
         for t in np.arange(8)/8:
-            poses.append(mix(sample(a,x-u*t,y-v*t),sample(b,x-p*(1-t),y-q*(1-t)),t))
+            pose = mix(sample(a,x-u*t,y-v*t),sample(b,x-p*(1-t),y-q*(1-t)),t)
+            if t:
+                # Restore opacity inside the silhouette without hardening the tentacle edges.
+                alpha = pose[:, :, 3]
+                inside = np.lib.stride_tricks.sliding_window_view(alpha >= 127.5, (5, 5)).all(axis=(2, 3))
+                body = pose[2:-2, 2:-2]
+                body[inside] *= 255 / body[inside, 3:4]
+                pose[(alpha >= 254.5) & (pose[:, :, :3].max(axis=2) <= 8), :3] = 0
+            poses.append(pose)
     save("core", [poses])
 
 
