@@ -197,7 +197,7 @@ def test_scores_left_right_still_go_round_and_esc_returns_to_extras(run):
 # --- the options in five tabs ----------------------------------------------------------------------------------------
 def test_every_option_is_in_exactly_one_tab():
     keys = [k for _n, rows in main_menu.OPTION_TABS for k in rows]
-    assert len(keys) == len(set(keys)) == 24
+    assert len(keys) == len(set(keys)) == 25
     assert [n for n, _r in main_menu.OPTION_TABS] == ["game", "gameplay", "audio", "display", "advanced"]
     assert main_menu.tab_rows(4)[-1] == "reset_hs"
     for name in main_menu.TAB_TITLES.values():
@@ -247,6 +247,55 @@ def test_reset_scores_question_comes_back_on_its_row(run):
     assert g.menu_screen == "reset_confirm"
     run.key(pygame.K_ESCAPE)
     assert g.menu_screen == "options" and g.opt_tab == 4 and g._options_spec()[g.menu_index] == "reset_hs"
+
+
+def test_random_bezel_is_saved_and_changes_on_launch(run, tmp_path, monkeypatch):
+    import user_settings as us
+    monkeypatch.setattr(us, "SETTINGS_FILE", str(tmp_path / "settings.json"))
+    g = run.game
+    g.display_mode = "fullscreen"
+    g.bezel_style = "fire"
+    g.bezel_motion = False
+    g._open_options()
+    g._focus_option("bezel")
+    run.key(pygame.K_RIGHT)
+    assert g._option_value("bezel") == "Aléatoire"
+    saved = us.load_user_settings()
+    assert saved["bezel_style"] == "random" and not saved["bezel_motion"]
+    preview = g._bezel_theme()
+    g._begin_run()
+    arcade = g._bezel_theme()
+    assert arcade != preview and not g.bezel_motion
+    g._quit_to_menu()
+    assert g._bezel_theme() == arcade
+    g.story.map_index = 0
+    g._begin_adventure(g.story._launch_selected())
+    assert g._bezel_theme() != arcade and g.bezel_style == "random"
+    assert not g.bezel_motion
+
+
+def test_bezel_motion_toggle(run, tmp_path, monkeypatch):
+    import user_settings as us
+    monkeypatch.setattr(us, "SETTINGS_FILE", str(tmp_path / "settings.json"))
+    g = run.game
+    g._open_options()
+    g._focus_option("bezel_motion")
+    g.display_mode = "fullscreen"
+    g.bezel_style = "blue"
+    g.bezel_motion = True
+    run.key(pygame.K_RIGHT)
+    assert not g.bezel_motion and g.bezel_style == "blue"
+    assert us.load_user_settings()["bezel_motion"] is False
+    assert g._option_value("bezel_motion") == "Fixes"
+    run.key(pygame.K_LEFT)
+    assert g.bezel_motion and g._option_value("bezel_motion") == "Animés"
+    g.bezel_style = "off"
+    assert g._option_greyed("bezel_motion")
+    run.key(pygame.K_RIGHT)
+    assert g.bezel_motion
+    g.bezel_style = "blue"
+    g.display_mode = "windowed"
+    assert g._option_greyed("bezel_motion")
 
 
 def test_bezel_is_greyed_outside_fullscreen(run):

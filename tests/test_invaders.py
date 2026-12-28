@@ -135,7 +135,8 @@ def test_the_wings_flap_together_at_a_steady_pace_whatever_the_march(run):
         assert all(e.image is e.frames[f.frame] for e in f.enemies)
         if not seen or seen[-1] != f.frame:
             seen.append(f.frame)
-    assert len(seen) in (6, 7)                                                # 2 s at one change per 0.3 s
+    assert len(seen) == 120
+    assert seen[17] == seen[53] == seen[89] == 20 and seen[35] == seen[71] == 0
     fast = _formation(run)
     for e in fast.enemies[1:]:
         e.alive = False
@@ -145,13 +146,14 @@ def test_the_wings_flap_together_at_a_steady_pace_whatever_the_march(run):
         fast.update(1 / 60, 640)
         flips += fast.frame != last
         last = fast.frame
-    assert flips <= 7                                                         # the last enemy does not flicker
+    assert flips == 120 and fast.frame == f.frame
 
 
 def test_the_two_wing_positions_of_a_gargoyle_look_clearly_different(run):
     import pygame
     for kind in (3, 4):
-        a, b = inv.frames_for(kind)
+        poses = inv.frames_for(kind)
+        a, b = poses[0], poses[-1]
         diff = sum(1 for x in range(a.get_width()) for y in range(a.get_height())
                    if abs(a.get_at((x, y)).a - b.get_at((x, y)).a) > 60)
         assert diff > 400, kind

@@ -5,6 +5,8 @@ Extracted from game.py (Game._credits_layout and the "credits" branch of
 Game.draw). Functions take the Game object as `game` and behave exactly as
 before; Game keeps thin methods with the old names.
 """
+import extras_art
+import menu_art
 from settings import BASE_HEIGHT, BASE_WIDTH
 from i18n import get_credits_lines, get_lang
 
@@ -48,6 +50,7 @@ def draw_credits(game):
         game.credits_scroll = float(-total_h)
         game.credits_from_start = False
         y0 = game.credits_scroll
+    extras_art.credits_stage(game, max(0, min(1, (BASE_HEIGHT-y0)/(BASE_HEIGHT+total_h))))
     y = y0
     mid = BASE_WIDTH // 2 + int(round(getattr(game, "credits_x", 0.0)))
     logo_h = game.logo_frames[0].get_height() if game.logo_frames else 56
@@ -65,13 +68,17 @@ def draw_credits(game):
                     game.game_surface.blit(
                         surf, (mid - surf.get_width() // 2, int(y))
                     )
-            elif kind == "header":
-                surf = game._txt(game.medium_font, line, (255, 200, 120))
-                game.game_surface.blit(surf, (mid - surf.get_width() // 2, int(y)))
-            elif kind == "sub":
-                surf = game._txt(game.font, line, (180, 160, 220))
-                game.game_surface.blit(surf, (mid - surf.get_width() // 2, int(y)))
             else:
-                surf = game._txt(game.font, line, (200, 200, 230))
-                game.game_surface.blit(surf, (mid - surf.get_width() // 2, int(y)))
+                font = game.medium_font if kind == "header" else game.font
+                ink = (131, 215, 251) if kind == "sub" else (220, 231, 248)
+                surf = game._txt(font, line, (255, 209, 113) if kind == "header" else ink)
+                cy = int(y) + surf.get_height()//2
+                if kind == "header" and 5 <= cy < BASE_HEIGHT-5:
+                    menu_art.rule(game.game_surface, cy, surf.get_width(), center_x=mid)
+                x = mid - surf.get_width()//2
+                # Preserve contrast while the line crosses the bright limb.
+                shadow = game._txt(font, line, (3, 8, 19))
+                for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 2)):
+                    game.game_surface.blit(shadow, (x+dx, int(y)+dy))
+                game.game_surface.blit(surf, (x, int(y)))
         y += h

@@ -54,11 +54,13 @@ def test_invalid_enums_booleans_and_types_keep_defaults():
 
 
 def test_valid_preferences_roundtrip(tmp_path, monkeypatch):
+    assert us.clean_user_settings({})["bezel_motion"] is True
     path = tmp_path / "settings.json"
     monkeypatch.setattr(us, "SETTINGS_FILE", str(path))
     data = {"language": "en", "sfx_volume": 0.25, "music_volume": 0.75, "display_mode": "window",
             "rumble_level": 5, "monitor_index": 2, "fps_cap": 144, "scanlines": 3,
             "coop_p1": "pad2", "coop_p2": "kb_arrows", "bezel_style": "tesla", "audio_mix": "sfx_music",
+            "bezel_motion": False,
             "autofire": False, "show_fps": True, "gpu_present": False, "vsync_mode": "off",
             "bindings": {"kb2": {"fire": ["x", None]}}, "ingame_music": "custom:my-song.mp3"}
     us.save_user_settings(data)

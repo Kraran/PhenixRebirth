@@ -19,6 +19,19 @@ def _screen():
     yield
 
 
+@pytest.mark.parametrize("offset", [(0, 0), (312.3, 406.7), (1279, 719)])
+def test_opaque_sky_matches_original_additive_layer(offset):
+    sky = _sky()
+    sky.sky_x, sky.sky_y = offset
+    old = pygame.Surface((BASE_WIDTH, BASE_HEIGHT))
+    new = old.copy()
+    new.fill((255, 0, 255))
+    old.fill(sf.COLOR_BG)
+    sky.draw(old)
+    sky.draw(new, opaque=True)
+    assert pygame.image.tobytes(old, "RGB") == pygame.image.tobytes(new, "RGB")
+
+
 def _sky(free=True):
     s = sf.Starfield()
     s.planets, s.galaxies, s.nebula = [], [], None

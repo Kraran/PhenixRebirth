@@ -30,6 +30,13 @@ if __name__ == "__main__":
         with open(LOG, "w", encoding="utf-8") as f:
             f.write("boot start\n")
         _log("python " + sys.version.replace("\n", " "))
+        smoke = "--smoke-test" in sys.argv
+        if smoke:
+            import tempfile
+            os.environ["SDL_VIDEODRIVER"] = os.environ["SDL_AUDIODRIVER"] = "dummy"
+            import settings
+            scratch = tempfile.TemporaryDirectory(prefix="phenix_smoke_")
+            settings.user_data_dir = lambda: scratch.name
         _log("import pygame...")
         import pygame
         _log("pygame " + pygame.version.ver)
@@ -42,6 +49,36 @@ if __name__ == "__main__":
         from game import Game
         _log("Game imported")
         game = Game()
+        if smoke:
+            import time
+            clip = intro.open_clip()
+            if clip is None:
+                raise RuntimeError("Missing intro video")
+            try:
+                deadline = time.monotonic() + 8
+                while not clip.ready and not clip.failed and time.monotonic() < deadline:
+                    time.sleep(.02)
+                if not clip.ready:
+                    raise RuntimeError("FFmpeg could not decode intro")
+            finally:
+                clip.close()
+            game._intro_done = True
+            game.dt = 1 / 60
+            game.draw()
+            game._begin_run()
+            game.stage_transition = None
+            game.update()
+            game.draw()
+            game.stage = 5
+            game._setup_stage(5)
+            game.stage_transition = None
+            game.update()
+            game.draw()
+            if not game.boss_saucer or not game.boss_saucer.titane:
+                raise RuntimeError("Missing Titane hull")
+            _log("Smoke test OK: intro, menu, gameplay, Titane")
+            pygame.quit()
+            sys.exit(0)
         _log("Game() ok, run()")
         game.run()
         _log("run() returned")
@@ -57,7 +94,7 @@ if __name__ == "__main__":
             sys.stderr.flush()
         except Exception:
             pass
-        if os.name == "nt":
+        if os.name == "nt" and "--smoke-test" not in sys.argv:
             try:
                 input("\n[ERREUR] voir boot.log — Entree pour fermer...")
             except Exception:

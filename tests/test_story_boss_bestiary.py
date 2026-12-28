@@ -147,7 +147,7 @@ def test_the_boss_animation_is_the_games_own_frames(run):
     assert len(game_frames) >= 2
     seen = []
     for i in range(len(game_frames)):
-        got = pygame.image.tostring(bestiary_art.animated("boss", (i + 0.5) / bestiary_art.CORE_FPS), "RGBA")
+        got = pygame.image.tostring(bestiary_art.animated("boss", i / bestiary_art.CORE_FPS), "RGBA")
         assert got == game_frames[i]
         seen.append(got)
     assert len(set(seen)) > 1                                   # it really moves

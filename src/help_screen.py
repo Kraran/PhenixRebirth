@@ -10,6 +10,7 @@ import pygame
 import bindings
 import fonts
 import menu_ui
+import terminal_art as ui
 import os
 
 from settings import BASE_WIDTH, asset_path
@@ -98,6 +99,10 @@ def build_help_icons(game):
             core = pygame.Surface((36, 40), pygame.SRCALPHA)
             pygame.draw.ellipse(core, (40, 90, 70), (4, 4, 28, 32))
             boss_frames.append(core)
+    import enemy_motion
+    bank = enemy_motion.rows("core", 32)
+    if bank:
+        boss_frames = [pygame.transform.smoothscale(f, boss_frames[0].get_size()) for f in bank[0]]
     game.help_icons["boss_frames"] = boss_frames
     game.help_icons["boss"] = boss_frames[0]
     # Ship + Phenix form for help page 2
@@ -170,42 +175,39 @@ def draw_help_page(game, surface, page, y_off):
     def yy(y):
         return int(y + y_off)
 
+    if not getattr(game, "started", False):
+        surface.blit(ui.menu_art.horizon(False), (0, yy(0)))
     title = game._txt(game.big_font, "PHENIX REBIRTH", menu_ui.TITLE)
+    if 5 <= yy(47) < surface.get_height()-5:
+        ui.menu_art.rule(surface, yy(47), title.get_width())
     surface.blit(title, (BASE_WIDTH // 2 - title.get_width() // 2, yy(HELP_TITLE_Y)))
-    sub = game._txt(game.font, t("subtitle"), (180, 160, 220))
+    sub = game._txt(game.font, t("subtitle"), ui.ICE)
     surface.blit(sub, (BASE_WIDTH // 2 - sub.get_width() // 2, yy(HELP_SUB_Y)))
 
     if page <= 0:
-        col_l = 48
-        y = 120
-
-        def hdr(txt, y):
-            s = game._txt(game.medium_font, txt, (255, 200, 120))
-            surface.blit(s, (col_l, yy(y)))
-            return y + 34
-
-        def body(txt, y):
-            s = game._txt(game.font, txt, (200, 200, 230))
-            surface.blit(s, (col_l, yy(y)))
-            return y + 24
-
-        y = hdr(t_help("scenario_h"), y)
-        for line in t_list("scenario"):
-            y = body(line, y)
-        y += 10
-        y = hdr(t_help("howto_h"), y)
-        for line in t_list("howto"):
-            y = body(line, y)
-        y += 10
-        y = hdr(t_help("controls_h"), y)
-        for line in help_lines("controls"):
-            y = body(line, y)
-
-        col_r = BASE_WIDTH // 2 + 90
-        y = 120
-        s = game._txt(game.medium_font, t_help("points_h"), (255, 200, 120))
-        surface.blit(s, (col_r, yy(y)))
-        y += 40
+        left = menu_ui.panel(surface, (28, yy(120), 656, 528))
+        right = menu_ui.panel(surface, (700, yy(120), 552, 528))
+        sections = [(t_help("scenario_h"), t_list("scenario"), "story"),
+                    (t_help("howto_h"), t_list("howto"), "play"),
+                    (t_help("controls_h"), help_lines("controls"), "options")]
+        step = min(31, 354 // max(1, sum(len(lines) for _,lines,_ in sections)))
+        y = left.y + 14
+        for heading, lines, symbol in sections:
+            ui.menu_art.glyph(surface, symbol, left.x+36, y+18, ui.ICE)
+            head = ui.fit(game._txt(game.medium_font, heading, ui.GOLD), left.w-82)
+            surface.blit(head, (left.x+62, y))
+            y += 41
+            for line in lines:
+                img = game._txt(fonts.body(min(24,step)), line, (215,229,245))
+                surface.blit(ui.fit(img, left.w-48), (left.x+24,y))
+                y += step
+            y += 10
+        col_r = right.x + 22
+        y = 134
+        head = game._txt(game.medium_font, t_help("points_h"), ui.GOLD)
+        surface.blit(head, (col_r, yy(y)))
+        ui.rail(surface, col_r, yy(y+44), right.w-44)
+        y += 53
         score_rows = [
             ("bird1", t_help("enemy_s1"), "10"),
             ("bird2", t_help("enemy_s2"), "20"),
@@ -214,7 +216,10 @@ def draw_help_page(game, surface, page, y_off):
             ("boss", t_help("enemy_boss"), "500"),
         ]
         for key, label, pts in score_rows:
-            ix, iy = col_r + 28, yy(y + 14)
+            ix, iy = col_r + 34, yy(y + 31)
+            pygame.draw.rect(surface, (11,29,48), (col_r,yy(y),right.w-44,60), border_radius=8)
+            pygame.draw.circle(surface, ui.DARK, (ix,iy), 28)
+            pygame.draw.circle(surface, ui.STEEL, (ix,iy), 28, 1)
             if key == "bird1" and "bird1" in game.help_icons:
                 game._draw_help_bird(surface, game.help_icons["bird1"], ix, iy, phase=0.0)
             elif key == "bird2" and "bird2" in game.help_icons:
@@ -227,26 +232,23 @@ def draw_help_page(game, surface, page, y_off):
                 bframes = game.help_icons.get("boss_frames") or []
                 img = None
                 if bframes:
-                    idx = int(getattr(game, "help_anim_t", 0.0) * 8.0) % len(bframes)
+                    idx = int(getattr(game, "help_anim_t", 0.0) * 2 * len(bframes)) % len(bframes)
                     img = bframes[idx]
                 else:
                     img = game.help_icons.get("boss")
                 if img is not None:
                     surface.blit(img, (ix - img.get_width() // 2, iy - img.get_height() // 2))
-            ls = game._txt(game.font, label, (200, 200, 230))
-            surface.blit(ls, (col_r + 60, yy(y + 4)))
-            ps = game._txt(game.font, pts + " " + t_help("pts"), (110, 255, 150))
-            surface.blit(ps, (col_r + 60, yy(y + 26)))
-            y += 54
+            ls = ui.fit(game._txt(fonts.text(21), label, (213,230,248)), 421)
+            surface.blit(ls, (col_r+76, yy(y+4)))
+            ps = game._txt(fonts.text(19), pts + " " + t_help("pts"), (116,239,199))
+            surface.blit(ps, (col_r+76, yy(y+30)))
+            y += 65
         vet = t_help("vet_note")
-        y += 2
-        for line in (vet if isinstance(vet, list) else [vet]):          # one line, or several when the text is long
-            note = game._txt(game.font, line, (180, 160, 200))
+        y += 11
+        for line in (vet if isinstance(vet, list) else [vet]) + [t_help("bonus_lives")]:
+            note = ui.fit(game._txt(fonts.body(21), line, ui.ICE), right.w-44)
             surface.blit(note, (col_r, yy(y)))
             y += 26
-        y -= 2
-        note2 = game._txt(game.font, t_help("bonus_lives"), (180, 160, 220))
-        surface.blit(note2, (col_r, yy(y)))
     else:
         # Page 2 — Phenix (left) + Shield (right), same ship size
         def _fit(surf, box_h=90, ship_h=None):
@@ -257,16 +259,16 @@ def draw_help_page(game, surface, page, y_off):
         def _text_col(header, lines, hx, col_w, hcol, y0):
             s = game._txt(game.medium_font, header, hcol)
             surface.blit(s, (hx + (col_w - s.get_width()) // 2, yy(y0)))
-            y = y0 + 36
+            ui.rail(surface, hx, yy(y0+42), col_w, hcol)
+            y = y0 + 53
             for line in lines:
-                for piece in game._wrap_ui(line, body_font, col_w):
-                    ls = game._txt(body_font, piece, (210, 210, 235))
-                    surface.blit(ls, (hx, yy(y)))
-                    y += 20
-            y += 8
-            tip = game._txt(body_font, help_tip(), (255, 220, 120))
-            surface.blit(tip, (hx + (col_w - tip.get_width()) // 2, yy(y)))
-            return y + 22
+                ls = ui.fit(game._txt(body_font, line, (217,231,247)), col_w)
+                surface.blit(ls, (hx, yy(y)))
+                y += line_step
+            tip = ui.fit(game._txt(body_font, help_tip(), ui.GOLD), col_w-48)
+            badge = tip.get_rect(center=(hx+col_w//2, yy(413)))
+            menu_ui.panel(surface, badge.inflate(36,10), radius=7, edge=hcol, edge_w=1)
+            surface.blit(tip, badge)
 
         def _fit_shield(hull, fx, hull_h=90):
             """Same hull size as idle; dome may overflow the box."""
@@ -297,32 +299,26 @@ def draw_help_page(game, surface, page, y_off):
             left = _fit(art_left, hull_h)
             right = _fit_shield(art_left, art_right, hull_h) if right_is_shield else _fit(art_right, hull_h, right_ship_h)
             arrow = game._txt(game.medium_font, ">>>", hcol)
-            total = arrow.get_width() + 20
-            if left is not None:
-                total += left.get_width()
-            if right is not None:
-                total += right.get_width()
-            x0 = hx + max(0, (col_w - total) // 2)
-            cy = art_y + hull_h // 2  # common hull midline
-            if left is not None:
-                surface.blit(left, (x0, yy(cy - left.get_height() // 2)))
-                x0 += left.get_width() + 10
-            surface.blit(arrow, (x0, yy(cy - arrow.get_height() // 2)))
-            x0 += arrow.get_width() + 10
-            if right is not None:
-                surface.blit(right, (x0, yy(cy - right.get_height() // 2)))
+            cx, cy = hx + col_w//2, yy(art_y + hull_h//2)
+            for side, img in ((-1, left), (0, arrow), (1, right)):
+                if img is not None:
+                    surface.blit(img, img.get_rect(center=(cx + side*ui.SHIP_OFFSET, cy)))
 
         tnow = float(getattr(game, "help_anim_t", 0.0))
         pframes = game.help_icons.get("phenix_frames") or []
         phenix = pframes[int(tnow * 10.0) % len(pframes)] if pframes else game.help_icons.get("phenix")
         sframes = game.help_icons.get("shield_frames") or []
         bubble = sframes[int(tnow * 8.0) % len(sframes)] if sframes else game.help_icons.get("shield")
-        gap = 36
-        col_w = (BASE_WIDTH - 64 - gap) // 2
-        lx, rx = 32, 32 + col_w + gap
-        y_l = _text_col("PHENIX", help_lines("phenix"), lx, col_w, (255, 160, 80), 146)
-        y_r = _text_col("SHIELD", help_lines("shield"), rx, col_w, (120, 200, 255), 146)
-        art_y = max(y_l, y_r) + 16
+        col_w = 550
+        lx, rx = 56, 674
+        phoenix_lines, shield_lines = help_lines("phenix"), help_lines("shield")
+        line_step = min(27, 204 // max(1,len(phoenix_lines),len(shield_lines)))
+        art_y = 495
+        for hx, title, lines, ink in ((lx, "PHENIX", phoenix_lines, (255,172,80)),
+                                      (rx, "SHIELD", shield_lines, ui.ICE)):
+            menu_ui.panel(surface, (hx-25,yy(120),col_w+50,534), edge=ink, edge_w=1)
+            _text_col(title, lines, hx, col_w, ink, 133)
+            ui.ship_grid(surface, hx, yy(art_y+45), col_w, ink, tnow)
         _art_row(lx, col_w, game.help_icons.get("ship"), phenix, (255, 160, 80), art_y,
                  right_ship_h=game.help_icons.get("phenix_ship_h"))
         _art_row(rx, col_w, game.help_icons.get("ship_shield"), bubble, (120, 200, 255), art_y, right_is_shield=True)

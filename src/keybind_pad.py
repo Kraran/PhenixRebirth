@@ -15,6 +15,7 @@ import bindings
 import pad_style
 import fonts
 import menu_ui
+import terminal_art as ui
 from i18n import t
 
 ACTIONS = bindings.PAD_ACTIONS
@@ -22,10 +23,10 @@ ROWS_ALL = ("fire", "phenix", "missile", "pause", "shared", "copy", "defaults", 
 PAD_WAIT_SEC = 6.0                       # silence after which the capture ends by itself
 ORANGE = (255, 170, 80)
 HEAD = (255, 210, 140)
-DIM = (110, 110, 144)
+DIM = (151, 185, 210)
 SOFT = (138, 138, 168)
 GREEN = (143, 224, 168)
-LINE = (90, 106, 160)
+LINE = (67, 144, 174)
 
 ORIGIN = (400, 250)                      # where the drawn pad starts on the screen
 # where each button of an Xbox-like pad is, in the coordinates of the drawing (480 x 300)
@@ -209,23 +210,26 @@ def _pad_surface():
     if surf is not None:
         return surf
     surf = pygame.Surface((480, 300), pygame.SRCALPHA)
-    edge, fill = (130, 130, 175), (36, 36, 56)
-    pygame.draw.polygon(surf, (20, 22, 38), _BODY)
-    pygame.draw.polygon(surf, LINE, _BODY, 2)
+    edge, fill = ui.ICE, (35, 57, 78)
+    ui.shell(surf, _BODY)
     for x in (100, 300):
         pygame.draw.rect(surf, fill, (x, 28, 80, 18), border_radius=9)
         pygame.draw.rect(surf, edge, (x, 28, 80, 18), 2, border_radius=9)
     stick, cross = _stick_and_cross(family)
     pygame.draw.circle(surf, (16, 18, 28), stick, 28)
     pygame.draw.circle(surf, edge, stick, 28, 2)
-    pygame.draw.circle(surf, fill, stick, 16)
+    pygame.draw.circle(surf, fill, stick, 18)
+    pygame.draw.circle(surf, (105,158,195), stick, 16, 2)
+    pygame.draw.circle(surf, ui.DARK, stick, 11)
     dx, dy = cross[0] - CROSS_XBOX[0], cross[1] - CROSS_XBOX[1]
     dpad = [(x + dx, y + dy) for x, y in _DPAD]
     pygame.draw.polygon(surf, fill, dpad)
     pygame.draw.polygon(surf, edge, dpad, 2)
     pygame.draw.circle(surf, (16, 18, 28), (290, 175), 24)
     pygame.draw.circle(surf, (60, 60, 85), (290, 175), 24, 2)
-    pygame.draw.circle(surf, (26, 27, 44), (290, 175), 13)
+    pygame.draw.circle(surf, fill, (290, 175), 15)
+    pygame.draw.circle(surf, ui.ICE, (290, 175), 15, 2)
+    pygame.draw.circle(surf, ui.DARK, (290, 175), 10)
     for pos in ((235, 105), (265, 105)):
         pygame.draw.circle(surf, fill, pos, 7)
         pygame.draw.circle(surf, edge, pos, 7, 2)
@@ -319,6 +323,7 @@ def _card(game, surf, name, focused):
     buttons = list(b.pad_buttons(slot, name))
     title = game._txt(_f(22 if name != "pause" else 21), t("act_" + name), menu_ui.TEXT_SEL if focused else menu_ui.TEXT)
     pad = 16
+    title = ui.fit(title, 118 if name == "pause" else rect.w - pad*2 - 22)
     surf.blit(title, (rect.x + pad, rect.y + (rect.h - title.get_height()) // 2 if name == "pause" else rect.y + 10))
     if b.pad_is_modified(slot, name):
         dot = (rect.x + pad + title.get_width() + 12, (rect.y + rect.h // 2) if name == "pause" else rect.y + 10 + title.get_height() // 2)
@@ -330,9 +335,8 @@ def _card(game, surf, name, focused):
     if focused:
         dflt = " ".join(bindings.pad_label(x) for x in b.default_pad_buttons(name))
         d = game._txt(_f(15), t("kb_default_short").format(keys=dflt), SOFT)
-        if d.get_width() > rect.w - pad * 2 - title.get_width() - 10:
-            d = game._txt(_f(13), t("kb_default_short").format(keys=dflt), SOFT)
-        surf.blit(d, (rect.right - pad - d.get_width(), rect.y + 14))
+        d = ui.fit(d, rect.w - pad*2)
+        surf.blit(d, (rect.x + pad, rect.y + 36))
     chips(game, surf, rect.x + pad, rect.bottom - 12 - 30, buttons, rect.w - pad * 2)
 
 
@@ -381,8 +385,24 @@ def _lines(game, surf, focus):
         for btn in b.pad_buttons(slot, name):
             p = _spot(btn)
             if p is not None:
-                pygame.draw.line(surf, col, anchors[name], p, 2 if sel else 1)
-                pygame.draw.circle(surf, col, p, 4 if sel else 3)
+                # Route wires around button labels, ending at their rim.
+                ax, ay = anchors[name]
+                dx, dy = ax-p[0], ay-p[1]
+                length = max(1, (dx*dx + dy*dy)**.5)
+                radius = 12 if btn in (6,7) else 19
+                end = (round(p[0]+radius*dx/length), round(p[1]+radius*dy/length))
+                path = [(ax, ay)]
+                if btn in (4, 5) and name != "pause":
+                    # The shoulder leads pass above the face buttons.
+                    lane = 305 if btn == 4 else 280
+                    end = (p[0]+46, p[1])
+                    path.extend([(858, ay), (826, lane), (end[0]+16, lane)])
+                elif btn == 2 and name != "pause":
+                    # The left face button sits behind the other three.
+                    end = (p[0]-12, p[1]-14)
+                    path.extend([(858, ay), (820, 310), (696, 310)])
+                pygame.draw.lines(surf, col, False, path + [end], 2 if sel else 1)
+                pygame.draw.circle(surf, col, end, 4 if sel else 3)
     for x, y in _stick_and_cross():                  # the "Move" card: to the left stick and to the cross
         p = (ORIGIN[0] + x, ORIGIN[1] + y)
         pygame.draw.line(surf, (60, 66, 100), (390, 282), p, 1)
@@ -507,10 +527,7 @@ def draw_wait(game, st, ks):
             y = ks._centered(game, surf, game.menu_font, line, ORANGE, r.centerx, y)
     y = max(y, box.bottom + 14) + 10
     bar = pygame.Rect(r.x + 30, r.bottom - 92, r.w - 60, 6)
-    pygame.draw.rect(surf, (36, 36, 56), bar, border_radius=3)
-    fill = bar.copy()
-    fill.w = int(bar.w * max(0.0, min(1.0, st.wait_left / max(0.1, st.wait_total))))
-    pygame.draw.rect(surf, menu_ui.SEL_EDGE, fill, border_radius=3)
+    ui.timer(surf, bar, st.wait_left / max(0.1, st.wait_total))
     left = max(1, int(st.wait_left + 0.999))
     ks._centered(game, surf, game.menu_font, t("kb_pad_wait_timeout").format(n=left), DIM, r.centerx, bar.bottom + 8)
     ks._centered(game, surf, _f(15), t("kb_pad_wait_done"), SOFT, r.centerx, bar.bottom + 38)

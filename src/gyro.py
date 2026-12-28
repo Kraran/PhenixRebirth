@@ -23,6 +23,7 @@ import numpy as np
 import pygame
 
 import loading
+import damage_smoke
 from errlog import log_exc
 import laser_split
 from settings import BASE_WIDTH
@@ -38,7 +39,7 @@ FRAMES = 24                     # pictures of the ring over half a turn (it has 
 WALL_X = 8                      # the electric walls (where the lightning of the ship strikes too)
 STRUCK = 0.32                   # s in the lightning before the module blows up
 FLASH = 0.14                    # s of white when a shot hits a module that holds
-SMOKE_EVERY = 0.05              # s between two puffs of smoke of a damaged module
+SMOKE_EVERY = 1 / 48            # s between two puffs of smoke of a damaged module
 COUNTS = (1, 2)                 # one module (shots x2), then two (x3)
 ARMOURS = (1, 2)                # the hits a module takes from shots (the bonus "reinforced": 2); a collision always kills
 
@@ -281,7 +282,9 @@ class Gyro:
         self.modules = [Module(s, self.armour, sx + s * ANCHOR[0], sy + ANCHOR[1]) for s in sides]
         self.lost = []                   # what happened to the modules lost: "wall", "shot", "crash"
         self.owned = False               # the pilot's modules (a module destroyed must be bought again)
-        self.smoke = []                  # puffs of the damaged modules: [x, y, vx, vy, age, life, size]
+        self.smoke = []
+        self._smoke_rng = random.Random(871)
+        damage_smoke.prepare()
         self.sparks = []                 # [x, y, vx, vy, age]
         frames(self.hull)
 
@@ -315,8 +318,8 @@ class Gyro:
         return False
 
     def _spark(self, x, y):
-        a = random.uniform(0, 2 * math.pi)
-        v = random.uniform(80, 220)
+        a = self._smoke_rng.uniform(0, 2 * math.pi)
+        v = self._smoke_rng.uniform(80, 220)
         self.sparks.append([x, y, math.cos(a) * v, math.sin(a) * v, 0.0])
 
     def gun_points(self):
@@ -343,15 +346,10 @@ class Gyro:
                 continue
             m.spin = (m.spin + SPIN * dt) % 180.0
             m.flash = max(0.0, m.flash - dt)
-            if m.damaged:                                        # one point of its armour left: it smokes, it crackles
-                m.smoke_t -= dt
-                if m.smoke_t <= 0:
-                    m.smoke_t = SMOKE_EVERY
-                    self.smoke.append([m.x + random.uniform(-6, 6), m.y + random.uniform(-4, 4), random.uniform(-12, 12),
-                                       random.uniform(30, 60), 0.0, random.uniform(0.5, 0.8), random.uniform(4, 7)])
-                    if random.random() < 0.18:
-                        self._spark(m.x + random.uniform(-8, 8), m.y + random.uniform(-8, 8))
+            old_x, old_y = m.x, m.y
             if m.struck > 0:                                     # in the lightning: it stays where it was struck
+                if m.damaged:
+                    self._leak(m, dt, old_x, old_y)
                 m.struck += dt
                 if m.struck >= STRUCK:
                     self._blow_up(game, m, "wall")
@@ -364,6 +362,8 @@ class Gyro:
             nearest = abs(tx - ship.x) - GRAZE
             if m.side * (m.x - ship.x) < nearest:
                 m.x = ship.x + m.side * nearest
+            if m.damaged:
+                self._leak(m, dt, old_x, old_y)
             if m.touches_wall():
                 m.struck = 1e-6
                 try:
@@ -371,12 +371,22 @@ class Gyro:
                 except Exception:
                     log_exc("gyro.update")
 
+    def _leak(self, m, dt, old_x, old_y):
+        rng = self._smoke_rng
+        m.smoke_t -= dt
+        while m.smoke_t <= 0:
+            age = -m.smoke_t
+            m.smoke_t += SMOKE_EVERY
+            frac = age / dt if dt > 0 and math.hypot(m.x-old_x, m.y-old_y) < 80 else 0
+            x = m.x + (old_x-m.x)*frac + m.side*5
+            y = m.y + (old_y-m.y)*frac + 9
+            self.smoke.append([x, y, m.side*9 + rng.uniform(-12, 12), rng.uniform(78, 105),
+                               age, rng.uniform(.68, .96), rng.uniform(5.2, 7.3), rng.randint(109, 145)])
+            if rng.random() < .075:
+                self._spark(x, y)
+
     def _puffs(self, dt):
-        for p in self.smoke:
-            p[0] += p[2] * dt
-            p[1] += p[3] * dt                                    # (the smoke trails behind: the ship flies up the screen)
-            p[4] += dt
-        self.smoke = [p for p in self.smoke if p[4] < p[5]]
+        damage_smoke.advance(self.smoke, dt)
         for s in self.sparks:
             s[0] += s[2] * dt
             s[1] += s[3] * dt
@@ -401,13 +411,7 @@ class Gyro:
     def draw(self, surface, ship):
         if ship is None or not ship.alive or ship.dying or getattr(ship, "blast_hide", 0) > 0:
             return
-        for p in self.smoke:                                     # the smoke and the sparks, even while they blink
-            k = p[4] / p[5]
-            r = int(p[6] * (1 + 1.4 * k))
-            puff = pygame.Surface((r * 2 + 2, r * 2 + 2), pygame.SRCALPHA)
-            grey = int(150 - 70 * k)
-            pygame.draw.circle(puff, (grey, grey, grey + 8, int(150 * (1 - k))), (r + 1, r + 1), r)
-            surface.blit(puff, (int(p[0] - r - 1), int(p[1] - r - 1)))
+        damage_smoke.draw(surface, self.smoke)
         for s in self.sparks:
             k = s[4] / 0.25
             colour = (255, 240, 170) if k < 0.5 else (255, 170, 60)

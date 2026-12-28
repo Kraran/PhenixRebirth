@@ -1,6 +1,7 @@
 """Pixel regressions against the uncached renderer, on the same SDL build."""
 import copy
 import math
+import random
 
 import pygame
 import pytest
@@ -26,9 +27,7 @@ def _reference_draw(self, surface):
     if not self.alive:
         return
 
-    wing_up = math.sin(self.flap) > 0
-    wing_src = self.wing_up if wing_up else self.wing_down
-    flap_y = -5 if wing_up else 5
+    wing_src, _, flap_y = self.wing_pose(self.flap)
     bw = self.body_img.get_width()
     bh = self.body_img.get_height()
     ww = wing_src.get_width()
@@ -38,8 +37,9 @@ def _reference_draw(self, surface):
     # Attach wings just outside the body so destroying a wing
     # never looks like carving the torso
     wing_y = int(self.y - wh // 2 + flap_y)
-    left_x = int(self.x - bw // 2 - ww + 6)
-    right_x = int(self.x + bw // 2 - 6)
+    inset = 11 if self.wing_poses else 6
+    left_x = int(self.x - bw // 2 - ww + inset)
+    right_x = int(self.x + bw // 2 - inset)
 
     if self.dying:
         if int(getattr(self, "hit_flash_frames", 0) or 0) > 0:
@@ -94,7 +94,7 @@ def _reference_draw(self, surface):
 @pytest.mark.parametrize("flap", [-1.0, 1.0])
 @pytest.mark.parametrize("wings", [(True, True), (True, False), (False, True), (False, False)])
 @pytest.mark.parametrize("state", ["flying", "flash", "detached", "rotated"])
-def test_pixels_match_previous_renderer(bird_factory, stage, fallback, flap, wings, state):
+def test_pixels_match_uncached_renderer(bird_factory, stage, fallback, flap, wings, state):
     bird = bird_factory(stage, fallback)
     bird.flap = flap
     bird.wing_left, bird.wing_right = wings
@@ -142,11 +142,33 @@ def test_warmed_draw_and_detachment_do_not_flip_again(bird_factory, monkeypatch,
         bird.detach_wings = []
         bird._spawn_detach_wings()
         right = bird.detach_wings[1]["img"]
-        assert right is (bird.wing_up_right if math.sin(flap) > 0 else bird.wing_down_right)
+        assert right is bird.wing_pose(flap)[1]
         bird.hit_flash_frames = 0
         for wing in bird.detach_wings:
             wing["rot"] = 25
         bird.draw(canvas)
+
+
+@pytest.mark.parametrize("stage", [3, 4])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_growing_wing_is_visible_before_it_can_be_hit(bird_factory, stage, side):
+    bird = bird_factory(stage)
+    assert bird.hit_wing(side)
+    hitbox = getattr(bird, "get_" + side + "_wing_hitbox")
+    widths = []
+    for progress in (0., .4, .75):
+        setattr(bird, "wing_" + side + "_timer",
+                bird.WING_REGEN - bird.WING_GROW*(1-progress))
+        canvas = pygame.Surface((320,240))
+        state = random.getstate()
+        bird.draw(canvas)
+        assert random.getstate() == state
+        assert not hitbox() and not bird.hit_wing(side)
+        canvas.set_colorkey((0,0,0))
+        widths.append(canvas.get_bounding_rect().width)
+    assert widths[0] < widths[1] < widths[2]
+    bird.update(bird.WING_GROW*.25+.001)
+    assert hitbox()
 
 
 def test_regrown_wings_keep_the_same_pixels(bird_factory):

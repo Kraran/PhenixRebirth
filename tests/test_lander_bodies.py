@@ -130,6 +130,16 @@ def test_the_other_asteroids_float_in_the_sky_of_the_asteroid():
     assert len(xs) > 2000                                       # (rocks, not only stars)
 
 
+def test_pallas_rotates_in_the_asteroid_sky():
+    view = lv.View("rock")
+    def sky(t):
+        surf = pygame.Surface((BASE_WIDTH, BASE_HEIGHT))
+        view._mother(surf, 0, -1000, t)
+        return pygame.image.tobytes(surf, "RGB")
+    assert sky(0) != sky(6)
+    assert sky(0) == sky(24)
+
+
 def _mother_only(style, cam_x, cam_y=-1000.0):
     """Only the mother planet (and the other asteroids) of the view, on black."""
     view = lv.View(style)

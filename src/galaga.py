@@ -202,15 +202,7 @@ class GalagaBird(Enemy):
             return
         if self.dying:
             return super().update(dt)                    # the death animation of the ordinary bird
-        self.time += dt
-        self.anim_t += dt
-        self.shoot_cooldown = max(0.0, self.shoot_cooldown - dt)
-        if self.frames and len(self.frames) >= 2:
-            t = self.anim_t + self.anim_phase
-            flap = int(t * self.flap_rate) % 2
-            glow = (t % self.glow_period) < self.glow_len
-            self.frame_i = flap + (2 if glow and len(self.frames) >= 4 else 0)
-            self.image = self.frames[self.frame_i]
+        self._tick_wings(dt)
 
     def draw(self, surface):
         if not self.alive:

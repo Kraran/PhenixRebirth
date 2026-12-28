@@ -12,6 +12,12 @@ bench_result.txt
 dist/
 build/
 *.zip
+!assets/sprites/planets/asteroid_dinkinesh_anim.zip
+!assets/sprites/planets/asteroid_pallas_anim.zip
+!assets/sprites/comet/boreal.zip
+!assets/sprites/comet/ice.zip
+!assets/sprites/comet/solar.zip
+!assets/sprites/nebulae/blackhole_*.zip
 
 story.json
 # the Adventure saves (story_state.story_path: story_1.json ... story_4.json, next to the game)

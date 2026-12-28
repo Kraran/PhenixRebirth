@@ -395,6 +395,24 @@ def test_the_view_draws_the_rock_where_the_course_says(style):
         assert rock != sky
 
 
+@pytest.mark.parametrize("style", lander.MENU_ORDER)
+def test_cave_faces_follow_the_course_and_meet_across_chunk_boundaries(style):
+    course = _form(style, 4).course
+    view = sv.View(style, course)
+    start = int(course.starts[1] + 700)
+    for ground, edge in ((False, course.ceiling), (True, course.ground)):
+        # Render the same stretch from two different chunk origins.
+        a = view._piece(start, 0, sc.H, ground)
+        b = view._piece(start + sv.CHUNK // 2, 0, sc.H, ground)
+        for pixels in (pygame.surfarray.array3d, pygame.surfarray.array_alpha):
+            assert np.array_equal(pixels(a)[sv.CHUNK // 2:], pixels(b)[:sv.CHUNK // 2])
+        contour = edge(start + np.arange(sv.CHUNK) + 0.5)[:, None]
+        distance = np.arange(sc.H)[None, :] + 0.5 - contour
+        depth = distance if ground else -distance
+        expected = (np.clip(depth + 0.5, 0, 1) * 255).astype(np.uint8)
+        assert np.array_equal(pygame.surfarray.array_alpha(a), expected)
+
+
 def test_the_chunks_behind_the_screen_are_let_go():
     f = _form()
     view = sv.View("rock", f.course)

@@ -32,6 +32,8 @@ import pygame
 
 import fonts
 import menu_ui
+import extras_art
+import menu_art
 import phobos_ui
 from errlog import log_exc
 from i18n import get_lang, t
@@ -211,8 +213,8 @@ STYLES = {
     "arcade": {"head": menu_ui.TITLE, "rule": (60, 66, 96), "text": menu_ui.TEXT, "sel": menu_ui.TEXT_SEL,
                "dim": (110, 110, 140), "dim_sel": (200, 180, 120), "title": menu_ui.TEXT_SEL, "sub": (150, 150, 180),
                "label": menu_ui.TITLE, "track": (40, 42, 60), "frame": (60, 66, 96),
-               "rack": ((110, 240, 150), (255, 220, 90), (255, 110, 90)),
-               "rack_off": ((22, 40, 30), (44, 38, 18), (44, 22, 20)),
+               "rack": ((79, 212, 255), (255, 220, 90), (255, 110, 90)),
+               "rack_off": ((16, 46, 67), (52, 43, 26), (50, 27, 35)),
                "ly_head": menu_ui.TITLE, "ly_tag": (120, 120, 150), "ly_cur": menu_ui.TEXT_SEL, "ly_next": menu_ui.TEXT,
                "ly_past": (96, 96, 124), "tr_cur": (150, 175, 215), "tr_next": (112, 118, 150), "tr_past": (80, 84, 110),
                "ly_bar": (255, 200, 120)},
@@ -403,6 +405,10 @@ def draw_now(game, surface, box, key, path, title, state, pos, dur, bands, peaks
     else:
         pygame.draw.rect(surface, st["frame"], (cx - 3, cy - 3, COVER + 6, COVER + 6), 2, border_radius=4)
     surface.blit(art, (cx, cy))
+    ink = PLAYING if state == "play" else menu_art.ICE
+    for px, dx in ((cx-5,1),(cx+COVER+4,-1)):
+        for py, dy in ((cy-5,1),(cy+COVER+4,-1)):
+            pygame.draw.lines(surface, ink, False, [(px+dx*20,py),(px,py),(px,py+dy*20)], 3)
     x = cx + COVER + 26
     w = box.right - 22 - x
     label = {"play": "juke_now_playing", "pause": "juke_paused"}.get(state, "juke_selected")
@@ -418,7 +424,11 @@ def draw_now(game, surface, box, key, path, title, state, pos, dur, bands, peaks
     if sub:
         img = _squeeze(game._txt(fonts.body(18), "  ·  ".join(sub), st["sub"]), w)
         surface.blit(img, (x, y + 2))
-    draw_rack(surface, pygame.Rect(x, box.y + 112, w, 62), bands, peaks, style)
+    rack_y = max(box.y + 112, y + (30 if sub else 6))
+    rack = pygame.Rect(x, rack_y, w, box.y+174-rack_y)
+    pygame.draw.rect(surface, (2, 9, 18), rack.inflate(14, 14), border_radius=5)
+    pygame.draw.rect(surface, extras_art.STEEL, rack.inflate(14, 14), 1, border_radius=5)
+    draw_rack(surface, rack, bands, peaks, style)
     if state != "idle" and dur > 1.0:
         draw_seek(game, surface, x, box.y + 196, w, pos, dur, style)
 
@@ -429,7 +439,8 @@ def draw_rack(surface, rect, bands, peaks, style):
     n = len(bands) or 40
     gap = 2
     cw = (rect.w - gap * (n - 1)) / n
-    ch = (rect.h - (RACK_CELLS - 1) * 2) / RACK_CELLS
+    row_gap = 2 if rect.h >= 48 else 1
+    ch = (rect.h - (RACK_CELLS - 1) * row_gap) / RACK_CELLS
     for i in range(n):
         v = bands[i] if i < len(bands) else 0.0
         pk = peaks[i] if i < len(peaks) else 0.0
@@ -439,7 +450,7 @@ def draw_rack(surface, rect, bands, peaks, style):
         for c in range(RACK_CELLS):
             zone = 0 if c < 6 else (1 if c < 8 else 2)
             on = c < lit_n or (c == peak and peak >= 0)
-            ry = int(rect.bottom - (c + 1) * ch - c * 2)
+            ry = int(rect.bottom - (c + 1) * ch - c * row_gap)
             colour = (st["rack"] if on else st["rack_off"])[zone]
             pygame.draw.rect(surface, colour, (rx, ry, max(1, int(cw)), max(1, int(ch))))
 
@@ -476,12 +487,15 @@ def draw_lyrics(game, surface, rect, key, pos, dur, playing, style="arcade"):
     st = STYLES[style]
     hdr = game._txt(fonts.title(16), t("juke_lyrics"), st["ly_head"])
     surface.blit(hdr, (rect.x + 20, rect.y + 14))
+    pygame.draw.line(surface, st["rule"], (rect.x + 20, rect.y + 39), (rect.right - 20, rect.y + 39))
     data = lyrics(key) if key else None
     inner = pygame.Rect(rect.x + 22, rect.y + 46, rect.w - 44, rect.h - 58)
     if data is None:
         msg = t("juke_no_lyrics") if (key or "").startswith("lyra_") else t("juke_instrumental")
-        img = game._txt(fonts.text(22), msg, st["ly_tag"])
-        surface.blit(img, (inner.centerx - img.get_width() // 2, inner.centery - img.get_height() // 2))
+        bands = getattr(game, "_eq_bands", ()) if playing or pos else ()
+        extras_art.turntable(surface, inner, pos, bands)
+        img = _squeeze(game._txt(fonts.text(22), msg, st["ly_next"]), inner.w)
+        surface.blit(img, img.get_rect(center=(inner.centerx, inner.bottom-24)))
         return
     lang = get_lang()
     sung = data["lang"]
@@ -527,7 +541,8 @@ def draw_lyrics(game, surface, rect, key, pos, dur, playing, style="arcade"):
             continue
         if is_cur:
             bar = pygame.Rect(0, y0 - 6, inner.w, h + 12)
-            pygame.draw.rect(layer, st["ly_bar"] + (24,), bar, border_radius=6 if style == "arcade" else 3)
+            pygame.draw.rect(layer, st["ly_bar"] + (34,), bar, border_radius=6 if style == "arcade" else 3)
+            pygame.draw.rect(layer, st["ly_bar"] + (126,), bar, 1, border_radius=6)
             pygame.draw.rect(layer, st["ly_bar"] + (255,), (0, bar.y + 4, 3, bar.h - 8))
         yy = y0
         for im in imgs:
@@ -546,7 +561,9 @@ def draw_header(game, surface, style):
             mode = t("story_mode_" + str(state.get("mode", "normal")))
             phobos_ui.badge(surface, game.font, f"{state['name']}  -  {mode}", (200, 205, 222), 40, left=56, max_w=330)
         return
+    surface.blit(menu_art.horizon(False), (0,0))
     hdr = game._txt(game.medium_font, t("jukebox"), menu_ui.TITLE)
+    menu_art.rule(surface, 28+hdr.get_height()//2, hdr.get_width())
     surface.blit(hdr, (surface.get_width() // 2 - hdr.get_width() // 2, 28))
 
 

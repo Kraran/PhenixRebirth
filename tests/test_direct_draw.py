@@ -111,6 +111,42 @@ def test_lignes_de_balayage_pas_reconstruites():
     assert g._scanline_surf is overlay
 
 
+def test_wide_direct_and_copied_playfield_match():
+    g = _scaled_game()
+    g.screen = pygame.display.set_mode((1707, 720), FLAGS)
+    g.bezel_style = "blue"
+    g.bezel_motion = False
+    g._load_bezel_images()
+    g._layout_viewport()
+    g._present_size = g.screen.get_size()
+    g.started = True
+    g.shake_amount = 0
+    canvas = g.game_surface
+    assert g.bezel_active and g._direct_draw_ok()
+    events = []
+
+    def paint():
+        events.append("draw")
+        g.game_surface.fill((23, 45, 80))
+        pygame.draw.circle(g.game_surface, (222, 125, 19), (640, 360), 250)
+        return 0, 0
+
+    g._draw_canvas = paint
+    g.draw(lambda: events.append("ready"))
+    assert events == ["draw", "ready"] and g.game_surface is canvas
+    direct = _screen(g)
+    g.screen.fill((240, 16, 200))
+    g._direct_draw_ok = lambda: False
+    g.draw()
+    assert _screen(g) == direct
+    for shake in ((-12, 6), (7, -13), (0, 2), (-3, 0)):
+        expected = pygame.Surface(canvas.get_size(), 0, canvas)
+        expected.fill((0, 0, 0))
+        expected.blit(canvas, shake)
+        g._flip_frame(*shake)
+        assert pygame.image.tobytes(g.screen.subsurface(g.view_rect), "RGB") == pygame.image.tobytes(expected, "RGB")
+
+
 def test_echec_du_flip_direct_recopie_ecran(monkeypatch):
     g = _scaled_game()
     g.draw()

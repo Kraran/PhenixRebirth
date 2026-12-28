@@ -9,24 +9,28 @@ deeper in the rock. A frame only blits the chunks on the screen: nothing is cut 
 so the scroll stays smooth at 144 Hz on a small graphics chip. The chunks a little ahead of the screen are made in the
 background (BACKGROUND), and the ones behind it are let go.
 """
+from functools import lru_cache
 import math
 import threading
 
 import numpy as np
 import pygame
+import enemy_motion
+import combat_fx
+import hud_display
 import loading
 
-import announce
+import stage_fx
 import lander_view
 import scramble
-from settings import BASE_HEIGHT, BASE_WIDTH
+from starfield import Comet
+from settings import BASE_HEIGHT, BASE_WIDTH, asset_path
 
 W, H = BASE_WIDTH, BASE_HEIGHT
 CHUNK = 256                       # px of the course per chunk of rock
 AHEAD = 3                         # chunks made in advance, to the right of the screen
 BACKGROUND = True                 # the chunks ahead are made by a thread (off in the tests: everything is made when asked)
-RIM = 10.0                        # px of the edge of the rock that take the light
-DEEP = 240.0                      # px into the rock where it is darkest
+DEEP = 195.0                      # px into the rock where it is darkest
 TEX_MIX = 110 / 255.0             # the share of the second texture (the same as the Lunar Lander's)
 HUD_COLOR = (120, 235, 255)
 FAR_SKY = 0.05                    # how fast the stars and the planet slide, for one px of the course
@@ -46,6 +50,19 @@ def _tex_arrays(style):
 _TEX = {}
 
 
+@lru_cache(maxsize=1)
+def _basalt():
+    """Shared relief and vein maps. Overlap the two ends before wrapping in world X."""
+    rock = pygame.image.load(asset_path("sprites", "raid_basalt.png"))
+    rgb = pygame.surfarray.array3d(pygame.transform.smoothscale(rock, (992, H + 192))).astype(np.float32)
+    blend = np.linspace(0, 1, 64, dtype=np.float32)[:, None, None]
+    rgb[:64] = rgb[-64:] * (1 - blend) + rgb[:64] * blend
+    r, g, b = rgb[:-64].transpose(2, 0, 1)
+    relief = (0.25 * r + 0.6 * g + 0.15 * b).astype(np.uint8)
+    vein = np.clip((g - r - 28) / 77, 0, 1)
+    return relief, vein
+
+
 class View:
     """The picture of the level, kept from one frame to the next."""
 
@@ -54,13 +71,15 @@ class View:
         self.course = course
         self.assets = lander_view.assets(style)
         self.tex = _tex_arrays(style)
-        self.lip = np.array(lander_view.LOOKS[style]["lip"], dtype=np.float32)
+        self.palette, self.lip, self.ore = lander_view.rock_palette(style)
+        self.relief, self.vein = _basalt()
+        self.phase = lander_view.LOOKS[style]["seed"] * 31
         self.chunks = {}                         # index -> (ceiling picture, ground picture, y of the ground picture)
         self.lock = threading.Lock()
         self.worker = None
         self.wanted = set()
         self.near = self._near_stars()
-        self.far_rocks = [(self._dim(pic), x, y, amp) for pic, x, y, amp in self.assets["rocks"]]
+        self.far_rocks = [(self._dim(pic), x, y, amp) for pic, x, y, amp, _ in self.assets["rocks"]]
         self.fonts = {}
         try:
             warm_sky()
@@ -68,12 +87,43 @@ class View:
             pass
 
     # --- the rock
-    def _colour(self, wx, wy):
-        """The texture at the world points (wx[:, None], wy[None, :]): the two tiles laid one over the other."""
+    def _colour(self, wx, wy, ground, depth, slope):
+        """Broken strata over the body's original surface. All samples use world coordinates."""
         t0, t1 = self.tex
         a = t0[(wx % t0.shape[0])[:, None], (wy % t0.shape[1])[None, :]]
         b = t1[(wx % t1.shape[0])[:, None], (wy % t1.shape[1])[None, :]]
-        return a * (1.0 - TEX_MIX) + b * TEX_MIX
+        crust = a * (1.0 - TEX_MIX) + b * TEX_MIX
+        # A long undulation breaks the repeat. Reverse the bedding on the ceiling.
+        strata_x = wx + self.phase
+        shift = 96 + 53 * np.sin(strata_x / 175) + 32 * np.sin(strata_x / 69)
+        if self.style in ("rock", "triton"):
+            strata_x = -strata_x
+        x = ((strata_x if ground else 433 - strata_x) % len(self.relief))[:, None]
+        y = wy[None, :] + np.rint(shift).astype(int)[:, None]
+        level = self.relief[x, y]
+        col = self.palette[level] * 0.86 + crust * 0.14
+        # Bevel the cut face inside the exact collision contour, including steep slopes.
+        d = np.maximum(depth, 0).astype(np.float32)
+        normal = (1 / np.hypot(1, slope)).astype(np.float32)[:, None]
+        inset = d * normal
+        light = (0.78 - 0.56 * slope[:, None].astype(np.float32)) * normal
+        if not ground:
+            light = 0.38 - 0.35 * light
+        width = 4 + np.minimum(level, 125) * np.float32(0.095)
+        bevel = np.clip(1 - inset / width, 0, 1)
+        shine = bevel * (0.33 + 0.48 * light) + 0.24 * np.clip(2 - inset, 0, 1)
+        col += (self.lip - col) * np.clip(shine, 0, 0.94)[..., None]
+        shade = 1 - 0.59 * np.minimum(d / DEEP, 1) ** 0.72
+        shade *= 1 - 0.24 * np.clip(1 - abs(inset - width) / 3, 0, 1)
+        if not ground:
+            shade *= 0.82
+        col *= shade[..., None]
+        col += (self.ore - col) * self.vein[x, y, None]
+        if not ground:
+            # Keep high-contrast seams out of the HUD, without dimming the collision edge.
+            fade = np.clip((122 - wy) / 55, 0, 1).astype(np.float32)
+            col *= (1 - 0.62 * fade[None, :] * np.minimum(d / 18, 1))[..., None]
+        return col
 
     def _piece(self, x0, y0, h, ground):
         """One picture of rock: CHUNK px wide from the world x0, h px high from the y y0; `ground`: the ground (else the
@@ -84,22 +134,9 @@ class View:
         edge_fn = course.ground if ground else course.ceiling
         edge = edge_fn(wx.astype(float) + 0.5)
         slope = (edge_fn(wx.astype(float) + 1.5) - edge_fn(wx.astype(float) - 0.5)) / 2.0
-        col = self._colour(wx, wy)
         depth = (wy[None, :] + 0.5 - edge[:, None]) if ground else (edge[:, None] - wy[None, :] - 0.5)
         alpha = np.clip(depth + 0.5, 0.0, 1.0)
-        shade = 1.0 - 0.55 * np.clip(depth / DEEP, 0.0, 1.0) ** 0.8
-        rim = np.clip(1.0 - depth / RIM, 0.0, 1.0) * (depth > -1.0)
-        if ground:
-            facing = (0.8 - 0.6 * slope) / np.sqrt(1.0 + slope * slope)       # the light comes from the upper left
-            lit = np.clip((facing - 0.45) / 0.55, 0.0, 1.0)[:, None]
-            dark = np.clip((0.45 - facing) / 0.6, 0.0, 1.0)[:, None]
-            k = rim * (0.15 + 0.55 * lit)
-            col = col + (self.lip - col) * k[..., None]
-            shade = shade * (1.0 - 0.45 * rim * dark)
-        else:
-            col = col + (self.lip - col) * (rim * 0.2)[..., None]               # (the underside of the ceiling is in the shade)
-            shade = shade * 0.8
-        col = col * shade[..., None]
+        col = self._colour(wx, wy, ground, depth, slope)
         pic = pygame.Surface((CHUNK, h), pygame.SRCALPHA)
         px = pygame.surfarray.pixels3d(pic)
         px[:] = np.clip(col, 0, 255).astype(np.uint8)
@@ -252,8 +289,18 @@ def _sheen(pic, poly, stops):
 STATION_K = 8                        # the launcher and its missile are drawn 8 times bigger, then scaled (smooth chrome)
 ICE = (120, 220, 255)                # the lights of the launcher, and the nose of its missile: glacier blue
 # where the lights are, on the drawing of the launcher (its logical 44 x 30, from the top left, the launcher standing):
-LIGHTS_BASE = ((9, 23), (35, 23))                     # the two lights of the plinth: a slow pulse
-LIGHTS_RAIL = ((18, 3), (26, 3), (18, 8), (26, 8))    # the four of the rail: steady with a missile on it, blinking without
+LIGHTS_BASE = ((7, 23), (37, 23))
+LIGHTS_RAIL = ((18, 6), (26, 6), (18, 9), (26, 9))
+
+
+def equipment(name, size):
+    """Raid artwork at logical resolution. Older packs use the procedural sprites."""
+    from settings import asset_path
+    try:
+        image = pygame.image.load(asset_path("sprites", f"raid_{name}.png")).convert_alpha()
+    except (OSError, pygame.error):
+        return None
+    return pygame.transform.smoothscale(image, tuple(map(int, size)))
 
 
 def _draw_station(pic, k):
@@ -310,10 +357,13 @@ def sprite(name, down):
     key = (name, bool(down))
     pic = _SPRITES.get(key)
     if pic is None:
-        if name == "station":
-            pic = _aa(_draw_station, (44, 30), (scramble.STATION_W, scramble.STATION_H), STATION_K)
-        else:
-            pic = _aa(_draw_missile, (10, 30), (scramble.MISSILE_W, scramble.MISSILE_H), STATION_K)
+        station = name == "station"
+        size = ((scramble.STATION_W, scramble.STATION_H) if station
+                else (scramble.MISSILE_W, scramble.MISSILE_H))
+        pic = equipment(name, size)
+        if pic is None:
+            pic = _aa(_draw_station if station else _draw_missile,
+                      (44, 30) if station else (10, 30), size, STATION_K)
         if down:
             pic = pygame.transform.flip(pic, False, True)
         _SPRITES[key] = pic
@@ -384,6 +434,7 @@ def bird_frames(stage):
             pic = pygame.Surface((36, 36), pygame.SRCALPHA)
             pygame.draw.circle(pic, (120, 170, 255) if stage == 1 else (130, 220, 110), (18, 18), 14)
             got = [pic]
+        got = enemy_motion.birds(stage, rotate=True) or got
         _BIRDS[stage] = got
     return got
 
@@ -395,15 +446,14 @@ def comet_frames(down, right=False):
     got = _COMETS.get(key)
     if got is None:
         import scramble_birds as sb
-        from starfield import Comet
-        frames = []
         hx, hy = sb.COMET_HEAD
-        size = (480, 270)
-        for fr in Comet._load():
-            size = fr.get_size()
-            w, h = max(8, int(size[0] * sb.COMET_SCALE)), max(8, int(size[1] * sb.COMET_SCALE))
-            img = pygame.transform.flip(pygame.transform.smoothscale(fr, (w, h)), not right, not down)
-            frames.append(img)
+        size = Comet.SIZE
+        if down and right:
+            dims = tuple(int(d * sb.COMET_SCALE) for d in size)
+            frames = [pygame.transform.smoothscale(fr, dims) for fr in Comet._load("solar")]
+        else:
+            source, _ = comet_frames(True, True)
+            frames = [pygame.transform.flip(fr, not right, not down) for fr in source]
         head = ((hx if right else size[0] - hx) * sb.COMET_SCALE, (hy if down else size[1] - hy) * sb.COMET_SCALE)
         got = _COMETS[key] = (frames, head)
     return got
@@ -458,17 +508,17 @@ def _draw_sky(surface, form):
     for c in sky.comets:
         frames, (hx, hy) = comet_frames(c.down, getattr(c, "right", False))
         if frames:
-            pic = frames[int(c.age * 10.0) % len(frames)]
+            pic = frames[int(c.age * Comet.FPS + 1e-8) % len(frames)]
             surface.blit(pic, (round(c.x - hx), round(c.y - hy)))
         else:
-            asteroids._add_glow(surface, (90, 230, 255), (c.x, c.y), 40)
+            asteroids._add_glow(surface, (255, 158, 45), (c.x, c.y), 40)
     for b in sky.birds:
         if b.waiting:
             continue
         frames = bird_frames(b.stage)
-        k = int(b.flap * 5.2) % 2
-        if len(frames) >= 4 and (b.flap % 2.2) < 0.35:
-            k += 2                                     # (the glow of the eyes now and then)
+        glow = (b.flap % 2.2) < 0.35
+        k = (enemy_motion.bird_index(b.flap * 5.2, glow) if len(frames) > 4
+             else int(b.flap * 5.2) % 2 + (2 if glow and len(frames) == 4 else 0))
         pic = frames[k % len(frames)]
         surface.blit(pic, (round(b.x - pic.get_width() / 2), round(b.y - pic.get_height() / 2)))
     for s in sky.shots:
@@ -481,12 +531,12 @@ _BASE = {}
 
 
 def _saucer_metal():
-    """The photograph of the boss saucer's hull, as arrays: (rgb [x, y], alpha [x, y]), or None."""
+    """The boss hull as arrays: (rgb [x, y], alpha [x, y]), or None."""
     got = _BASE.get("metal")
     if got is None:
         from settings import asset_path
         try:
-            img = pygame.image.load(asset_path("sprites", "boss_saucer.png")).convert_alpha()
+            img = pygame.image.load(asset_path("sprites", "boss_saucer_c.png")).convert_alpha()
             got = (pygame.surfarray.array3d(img).astype(np.float32), pygame.surfarray.array_alpha(img))
         except Exception:
             got = False
@@ -495,14 +545,15 @@ def _saucer_metal():
 
 
 def _metal_spots(rgb, alpha, w, h, count, seed):
-    """`count` places of the photograph where a w x h piece is all metal (opaque, not the red light of the band)."""
+    """Sample opaque plates, excluding the black hangar and the energy belt."""
     rng = np.random.default_rng(seed)
     red = (rgb[..., 0] > 110) & (rgb[..., 0] > rgb[..., 1] * 1.6)
+    metal = (alpha > 235) & ~red & (rgb[..., 2] > 8)
     spots = []
     W0, H0 = alpha.shape
     for x in range(0, W0 - w, 5):
         for y in range(0, H0 - h, 5):
-            if alpha[x:x + w, y:y + h].min() > 235 and not red[x:x + w, y:y + h].any():
+            if metal[x:x + w, y:y + h].all():
                 spots.append((x, y))
     if not spots:
         return []
@@ -541,7 +592,7 @@ def brick_tiles():
             for x, y in _metal_spots(rgb, alpha, w, h, 16, 3):
                 col = rgb[x:x + w, y:y + h, :]
                 grey = col.mean(axis=2, keepdims=True)
-                col = col * 0.55 + grey * 0.45                     # (a little less colour: steel)
+                col = col * 0.85 + grey * 0.15
                 col = np.clip((col - 70.0) * 1.1 + 72.0, 0, 255)   # (the gunmetal of the saucer, a little more contrast)
                 pic = pygame.Surface((w, h))
                 pygame.surfarray.blit_array(pic, np.clip(_bevel(col), 0, 255).astype(np.uint8))
@@ -719,7 +770,7 @@ def _draw_base(surface, form, cam_i):
             asteroids._add_glow(surface, (255, 120, 60), (bx, by), int(60 + 200 * (1 - k)))
         elif frames:
             asteroids._add_glow(surface, (180, 30, 30), (bx, by), 190)
-            i = int(boss.t * 8.0) % len(frames)
+            i = int(boss.t * 2 * len(frames)) % len(frames)
             pic = whites[i] if boss.hit_flash > 0 else frames[i]
             surface.blit(pic, (round(bx - pic.get_width() / 2), round(by - pic.get_height() / 2)))
     # the wall
@@ -767,14 +818,9 @@ def draw_items(surface, form):
     for sp in form.sparks:
         a = max(0.0, sp.life / sp.max)
         x, y = sp.x - cam_i, sp.y
-        asteroids._add_glow(surface, (255, 170, 60), (x, y), max(4, int(sp.size * 5 * a + 3)))
-    tip = form.tip
-    mid = tuple(min(255, (c + 255) // 2) for c in tip)
+        combat_fx.ember(surface, x, y, sp.vx, sp.vy, sp.size * a, (255, 170, 60), a)
     for s in form.shots:
-        x, y = s.x - cam_i, s.y
-        for length, width, col in ((26, 6, tip), (18, 3, mid)):
-            pygame.draw.line(surface, col, (x - length, y), (x, y), width)
-        asteroids._add_glow(surface, (255, 240, 200), (x, y), 22)
+        combat_fx.lance(surface, s.x - cam_i, s.y, form.tip, 1, 0, 26)
 
 
 # ------------------------------------------------------------------ the HUD
@@ -791,10 +837,14 @@ def draw_hud(game, form):
         _draw_wall_hud(game, surface, font, base)
     else:
         _draw_sections(game, surface, font, form)
-    if base is not None and base.dead_for is not None:
-        announce.draw(game, surface, t("scramble_won"), "success", "major", (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 150))
+    if base is None or form.phase not in ("arena", "won"):
+        return
+    bounds = (92, int(base.face-form.cam)-54)
+    if base.dead_for is not None:
+        from scramble_base import DONE_AFTER
+        stage_fx.notice(game, t("scramble_won"), stage_fx.GREEN, 210, base.dead_for, DONE_AFTER, bounds=bounds)
     elif form.phase == "arena" and form.arena_time < 3.0:
-        announce.draw(game, surface, t("scramble_arena"), "danger", "major", (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 150))
+        stage_fx.notice(game, t("scramble_arena"), stage_fx.RED, 210, form.arena_time, 3.0, bounds=bounds)
 
 
 WALL_BAR = (BASE_WIDTH - 340 - 10 - 190, 50, 190, 10)     # (in front of the wall, clear of the lives in the middle)
@@ -813,12 +863,11 @@ def _draw_wall_hud(game, surface, font, base):
     for i in range(boss.max_hp):
         r = pygame.Rect(int(x + i * (seg + 2)), by, int(seg), 10)
         on = i < boss.hp
-        pygame.draw.rect(surface, ((255, 255, 255) if flash else (220, 40, 40)) if on else (50, 20, 24), r)
-        pygame.draw.rect(surface, (255, 140, 130), r, 1)
+        hud_display.meter(surface, r, int(on), (255, 255, 255) if flash else (220, 40, 40),
+                          (255, 140, 130), (50, 20, 24))
     share = base.standing() / float(max(1, len(base.bricks)))
-    pygame.draw.rect(surface, (30, 40, 60), (x, y, w, h))
-    pygame.draw.rect(surface, (255, 120, 90) if share > 0.25 else (255, 200, 90), (x, y, int(w * share), h))
-    pygame.draw.rect(surface, HUD_COLOR, (x, y, w, h), 1)
+    hud_display.meter(surface, pygame.Rect(WALL_BAR), share,
+                      (255, 120, 90) if share > 0.25 else (255, 200, 90), HUD_COLOR)
     label = game._txt(font, t("scramble_wall").format(p=int(round(share * 100))), HUD_COLOR)
     surface.blit(label, (x + w - label.get_width(), y - label.get_height() - 4))
 
@@ -834,8 +883,7 @@ def _draw_sections(game, surface, font, form):
         b = x + int(w * min(end, total) / total)
         rect = pygame.Rect(a + 1, y, max(2, b - a - 2), h)
         on = key == here
-        pygame.draw.rect(surface, (255, 200, 90) if on else (40, 60, 90), rect)
-        pygame.draw.rect(surface, HUD_COLOR, rect, 1)
+        hud_display.meter(surface, rect, int(on), (255, 200, 90), HUD_COLOR)
     mark = x + int(w * form.progress())
     pygame.draw.polygon(surface, (255, 255, 255), [(mark, y + h + 2), (mark - 5, y + h + 9), (mark + 5, y + h + 9)])
     name = game._txt(font, t("scramble_sec_" + here), HUD_COLOR)

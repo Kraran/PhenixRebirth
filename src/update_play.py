@@ -148,6 +148,7 @@ def loot_holds_the_clear(game):
 
 def tick_fly_up(game):
     """Stage transition: ships fly off the top, then the next stage is set up."""
+    game.transition_timer += game.dt
     for ship in game._ships():
         if ship.alive or ship.dying:
             ship.y -= 420 * game.dt
@@ -171,6 +172,7 @@ def tick_fly_up(game):
             ship.y = BASE_HEIGHT + 60
             hw = float(getattr(ship, "width", 60) or 60) * 0.5
             ship.x = max(hw + 4.0, min(float(BASE_WIDTH) - hw - 4.0, float(ship.x)))
+        game._entry_age = 0.0
         game.stage_transition = "arrive"
         game.transition_timer = 0.0
     # still draw explosions etc lightly
@@ -224,12 +226,13 @@ def tick_boss_saucer(game):
             else:
                 nxt.append(wait)
         game._boss_angry_queue = nxt
-    # Spawn birds more often — stage1 2x more likely than stage2, max 10
+    # Preview the next launch only while there is room for a reinforcement.
     game.boss_bird_timer -= game.dt
+    alive_birds = len(game.formation.get_alive_enemies()) if game.boss_bird_timer <= .42 else 0
+    port = game.boss_saucer.prepare_port(game.dt, game.boss_bird_timer, alive_birds < 6)
     if game.boss_bird_timer <= 0:
         rate = float(getattr(game.boss_saucer, "bird_rate", 1.0) or 1.0)
         game.boss_bird_timer = random.uniform(0.9, 1.8) / max(0.15, rate)
-        alive_birds = len(game.formation.get_alive_enemies())
         if alive_birds < 6:
             x = random.uniform(60, BASE_WIDTH - 60)
             st = 1 if random.random() < 0.67 else 2
@@ -237,7 +240,12 @@ def tick_boss_saucer(game):
             bird.speed_mult = stage_speed_mult(game.stage) * game.difficulty_speed_mult()
             bird.state = "formation"
             bird.start_dive(x)  # dive in their spawn lane, not a shared player X
+            if port:
+                bird.launch_from_port(port.x + port.port.offset, port.y + 4)
             game.formation.enemies.append(bird)
+            for deco in game.boss_saucer.decorations:
+                if deco.alive and deco.scanner:
+                    deco.scanner.search = .65
 
 
 def squad_clear(game):
@@ -282,6 +290,8 @@ def begin_stage_clear(game):
     game._on_stage_cleared()
     if not adv or adv.get("endless"):
         game._play_level_vo(int(getattr(game, "stage", 1) or 1) + 1)     # (and the levels of an endless mission)
+    game._boss_departure = False
+    game.transition_timer = 0.0
     game.stage_transition = "fly_up"
     for ship in game._ships():
         ship.destroy_bullet()
@@ -295,7 +305,9 @@ def boss_cataclysm(game):
     for c in living:
         c.alive = False
         if _r.random() < 0.35:
-            game.explosions.append(game._boom(c.x, c.y, kind="enemy"))
+            burst = game._boom(c.x, c.y, kind="enemy")
+            burst.hull_fragment = True
+            game.explosions.append(burst)
     for d in game.boss_saucer.decorations:
         if d.alive:
             d.alive = False
@@ -341,6 +353,8 @@ def tick_boss_outro(game):
         adv = getattr(game, "adventure", None)
         if not adv or adv.get("endless"):                  # a mission never announces the next level (but an endless one)
             game._play_level_vo(int(getattr(game, "stage", 1) or 1) + 1)
+        game._boss_departure = True
+        game.transition_timer = 0.0
         game.stage_transition = "fly_up"
         for ship in game._ships():
             ship.destroy_bullet()
@@ -400,7 +414,8 @@ def player_bullets_vs_enemies(game):
                     game._note_scalable("wrecker")
                 elif kind == "deco":
                     ship.destroy_bullet("neutral", index=shot_i)
-                    game.explosions.append(game._boom(target.x, target.y, kind="flame"))
+                    effect = "electric" if getattr(target, "scanner", None) or getattr(target, "generator", None) else "flame"
+                    game.explosions.append(game._boom(target.x, target.y, kind=effect))
                     game.shake_amount = 5.0
                     game.sounds.play("enemy_explosion", volume=0.45, x=target.x)
                     game._add_score(ship, game._deco_points())

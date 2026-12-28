@@ -13,6 +13,7 @@ import math
 import random
 
 import pygame
+import enemy_motion
 
 import announce
 from settings import BASE_WIDTH, asset_path
@@ -79,11 +80,10 @@ def _bird_frames(kind):
 
 
 GARG_WIDTH = 56
-WING_OVERLAP = 14
 
 
 def _gargoyle_frames(kind):
-    """Two wing positions of a gargoyle (kind 3) or a dark gargoyle (kind 4), shrunk to bird size."""
+    """Miniatures use the same anchored stroke as full-size gargoyles."""
     prefix = "garg4" if kind >= 4 else "garg3"
     body = _load(f"{prefix}_body.png")
     ups = _load(f"{prefix}_wing_up.png")
@@ -92,28 +92,34 @@ def _gargoyle_frames(kind):
         return _bird_frames(2)
     frames = []
     bw, bh = body.get_size()
-    for pose, wing in enumerate((ups, down)):
+    poses = enemy_motion.wings(kind)
+    if not poses:
+        poses = [(f, pygame.transform.flip(f, True, False), dy) for f, dy in ((ups, -5), (down, 5))]
+    for wing, right, dy in poses:
         ww, wh = wing.get_size()
-        # the flap must read at this size: wings raised and stretched, then lowered and squashed
-        wing = pygame.transform.smoothscale(wing, (ww, int(wh * (1.0 if pose == 0 else 0.6))))
-        wh = wing.get_height()
-        width = bw + 2 * (ww - WING_OVERLAP)
-        sheet = pygame.Surface((width, bh + 14), pygame.SRCALPHA)
-        wy = 0 if pose == 0 else int(bh * 0.45)
-        sheet.blit(wing, (0, wy))                                         # the wings go behind the body
-        sheet.blit(pygame.transform.flip(wing, True, False), (width - ww, wy))
-        sheet.blit(body, ((width - bw) // 2, 7))
-        scale = GARG_WIDTH / width
-        frames.append(pygame.transform.smoothscale(sheet, (GARG_WIDTH, max(1, int(sheet.get_height() * scale)))))
+        width = bw + 2 * (ww - enemy_motion.wing_overlap(wing))
+        height = max(wh, bh + 14)
+        sheet = pygame.Surface((width, height), pygame.SRCALPHA)
+        wy = (height-wh)//2 + dy
+        sheet.blit(wing, (0, wy))
+        sheet.blit(right, (width - ww, wy))
+        sheet.blit(body, ((width - bw)//2, (height - bh)//2))
+        frames.append(pygame.transform.smoothscale(sheet, (GARG_WIDTH, 32)))
     return frames
 
 
 def frames_for(kind):
-    """The two animation frames of an enemy kind (1..4), built once."""
+    """One synchronized stroke per kind, built once."""
     kind = max(1, min(4, int(kind)))
     key = ("frames", kind)
     if key not in _CACHE:
-        _CACHE[key] = _bird_frames(kind) if kind <= 2 else _gargoyle_frames(kind)
+        if kind <= 2:
+            poses = enemy_motion.birds(kind)[:enemy_motion.STEPS + 1] or _bird_frames(kind)
+        else:
+            poses = _gargoyle_frames(kind)
+        if len(poses) == 2:
+            poses = [poses[int(i > enemy_motion.STEPS // 2)] for i in range(enemy_motion.STEPS + 1)]
+        _CACHE[key] = poses
     return _CACHE[key]
 
 
@@ -452,7 +458,7 @@ class InvaderFormation:
     # --- frame ---
     def update(self, dt, player_x):
         self.time += dt
-        frame = int(self.time / FLAP_PERIOD) % 2
+        frame = enemy_motion.index(self.time / FLAP_PERIOD)
         if frame != self.frame:
             self.frame = frame
             for e in self.enemies:

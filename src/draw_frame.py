@@ -9,6 +9,7 @@ import pygame
 
 import addon as mame_addon
 import announce
+import stage_fx
 import credits_screen
 import crt
 import escort
@@ -17,10 +18,13 @@ import swarm_bonus
 import gyro
 import laser_split
 import fonts
+import hud_display
 import highscores_screen
 import hint_bar
 import keybind_screen
 import menu_ui
+import extras_art
+import menu_art
 import main_menu
 import spacewar
 import lander
@@ -40,6 +44,9 @@ def draw_background(game):
     # TEMP debug: True = pale backdrop to spot opaque leaks. Set False after.
     if getattr(game, "DEBUG_LIGHT_BG", False):
         game.game_surface.fill((198, 202, 210))
+    elif game.started and game.game_surface.get_size() == (BASE_WIDTH, BASE_HEIGHT):
+        game.starfield.draw(game.game_surface, opaque=True)
+        return
     else:
         game.game_surface.fill(COLOR_BG)
 
@@ -86,7 +93,7 @@ def announce_layer(game):
     game._announce_done = True
 
 
-DOME_HUD_Y = 52                                     # under the mission title (y 16), clear of the Phenix gauge (y 100)
+DOME_HUD_Y = 48                                     # under the mission title (y 16), clear of the Phenix gauge (y 100)
 
 
 def dome_offline(game):
@@ -112,6 +119,8 @@ def draw_play(game):
         scramble_form.view.draw(game.game_surface, scramble_form)
     if game.boss_saucer:
         game.boss_saucer.draw_body(game.game_surface)
+    if not scene_overlaid(game) and game.stage_transition != "boss_outro":
+        stage_fx.draw(game)
     draw_hud(game)
     announce_layer(game)
     if game.boss_saucer:
@@ -129,6 +138,10 @@ def draw_play(game):
         exp.draw(game.game_surface)
     if game.tesla_fx is not None:
         game.tesla_fx.draw(game.game_surface)
+
+    # Once the boss and its fire are gone, keep its debris behind the victory notice.
+    if game.stage_transition == "boss_outro" and not scene_overlaid(game):
+        stage_fx.notice(game, t("boss_defeated"), stage_fx.GREEN, 470, game.transition_timer-.42, 1.37)
 
     gyro.draw(game, game.game_surface)              # the escort modules, beside the ship (under it, out of its animation)
     wingman.draw(game, game.game_surface)           # Sacha and his smoke (Défense de Phobos)
@@ -149,7 +162,7 @@ def _draw_endless_record(game, adv, y=16):
     """An endless mission: its record (the save's, or the run's once beaten) at the top right."""
     rec = game.text_cache.get(game.font, t("story_ast_record").format(pts=game.format_score(endless_record(game, adv))),
                               announce.REWARD)
-    game.game_surface.blit(rec, (BASE_WIDTH - 16 - rec.get_width(), y))
+    hud_display.record(game, rec, y)
 
 
 def _draw_endless_asteroids_hud(game, adv, form):
@@ -159,44 +172,22 @@ def _draw_endless_asteroids_hud(game, adv, form):
     left = tc.get(game.font, t("story_swarm_left").format(n=len(getattr(form, "rocks", []) or [])), announce.INFO)
     game.game_surface.blit(left, (BASE_WIDTH - 16 - left.get_width(), 44))
     if getattr(form, "banner", 0.0) > 0:
-        a = int(255 * min(1.0, form.banner / 0.4))
-        announce.draw(game, game.game_surface, t("story_level").format(n=int(getattr(form, "level", 1))), "special",
-                      "major", (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 120), alpha=a)
+        from asteroids import LEVEL_BANNER
+        text = t("story_level").format(n=int(getattr(form, "level", 1)))
+        stage_fx.notice(game, text, stage_fx.BLUE, 240, LEVEL_BANNER-form.banner, LEVEL_BANNER)
 
 
 def draw_hud(game):
     """Scores, gauges, mission counters, loot notices and lives under enemies."""
     # UI (cached text — re-render only when string/color changes)
     tc = game.text_cache
-    if game.play_mode == "coop" and game.player2:
-        c1 = game._palette_score_color(getattr(game.player, "palette", "argent"))
-        c2 = game._palette_score_color(getattr(game.player2, "palette", "blue"))
-        p1s = tc.get(game.font, f"P1 {game.format_score(getattr(game.player, 'score', 0))}", c1)
-        p2s = tc.get(game.font, f"P2 {game.format_score(getattr(game.player2, 'score', 0))}", c2)
-        game.game_surface.blit(p1s, (16, 16))
-        game.game_surface.blit(p2s, (BASE_WIDTH - 16 - p2s.get_width(), 16))
-        game._draw_phenix_gauge(game.player, 18, 100)
-        game._draw_phenix_gauge(game.player2, BASE_WIDTH - 18 - 14, 100, align="right")
+    two = hud_display.scores(game)
+    if game.hotseat and game.current_p == 1:
+        game._draw_phenix_gauge(game.player, BASE_WIDTH - 32, 100, align="right")
     else:
-        score_surf = tc.get(game.font, game.format_score(game.score), game._palette_score_color(getattr(game.player, "palette", "argent")))
-        game.game_surface.blit(score_surf, (BASE_WIDTH // 2 - score_surf.get_width() // 2, 16))
-        if game.hotseat and game.slots[0] and game.slots[1]:
-            s0 = game.slots[0]["score"] if game.current_p != 0 else game.score
-            s1 = game.slots[1]["score"] if game.current_p != 1 else game.score
-            p0 = game.slots[0].get("player")
-            p1p = game.slots[1].get("player")
-            pal0 = getattr(p0, "palette", None) or game._tint_for_pid(1)
-            pal1 = getattr(p1p, "palette", None) or game._tint_for_pid(2)
-            c0 = game._palette_score_color(pal0, bright=(game.current_p == 0))
-            c1 = game._palette_score_color(pal1, bright=(game.current_p == 1))
-            hp1 = tc.get(game.font, f"P1 {game.format_score(s0)}", c0)
-            hp2 = tc.get(game.font, f"P2 {game.format_score(s1)}", c1)
-            game.game_surface.blit(hp1, (16, 44))
-            game.game_surface.blit(hp2, (BASE_WIDTH - 16 - hp2.get_width(), 44))
-        if game.hotseat and game.current_p == 1:
-            game._draw_phenix_gauge(game.player, BASE_WIDTH - 18 - 14, 100, align="right")
-        else:
-            game._draw_phenix_gauge(game.player, 18, 100)
+        game._draw_phenix_gauge(game.player, 18, 100)
+    if game.play_mode == "coop" and game.player2:
+        game._draw_phenix_gauge(game.player2, BASE_WIDTH - 32, 100, align="right")
     if game.attract_mode:
         demo = tc.get(game.medium_font, t("demo"), announce.INFO)
         game.game_surface.blit(demo, (BASE_WIDTH // 2 - demo.get_width() // 2, 72))
@@ -211,13 +202,8 @@ def draw_hud(game):
         mission_name = t(game.adventure.get("hud_title") or game.adventure.get("title") or "story")
         if game.adventure.get("level"):
             mission_name += "  " + t("story_level").format(n=int(game.adventure["level"]))
-    stage_surf = tc.get(
-        game.font,
-        mission_name if getattr(game, "adventure", None) else f"{t('stage')} {game.stage}",
-        announce.INFO,
-    )
-    stage_x = BASE_WIDTH // 2 - stage_surf.get_width() // 2 if game.play_mode == "coop" else 16
-    game.game_surface.blit(stage_surf, (stage_x, 16))
+    hud_display.stage(game, mission_name or f"{t('stage')} {game.stage}", two)
+    hud_display.lives(game)
     adv = getattr(game, "adventure", None)
     if adv and adv.get("swarm_bonus"):
         swarm_bonus.draw_hud(game)                      # BONUS FINAL - Nuée: the record(s) of the version
@@ -285,60 +271,22 @@ def draw_hud(game):
     if game.difficulty in ("novice", "veteran") and not game.attract_mode:
         dkey = "diff_novice" if game.difficulty == "novice" else "diff_veteran"
         dcol = (120, 210, 255) if game.difficulty == "novice" else (255, 150, 80)
-        dsurf = tc.get(game.font, t(dkey), dcol)
-        if game.play_mode in ("coop", "hotseat") or getattr(game, "hotseat", False):
-            dx = BASE_WIDTH // 2 - dsurf.get_width() // 2
-            dy = 70
+        dsurf = hud_display.text(game, t(dkey), 19, dcol, 186)
+        if two or adv:
+            dx = BASE_WIDTH // 2 - 100 - dsurf.get_width()
+            dy = 48
         else:
             dx = BASE_WIDTH - 16 - dsurf.get_width()
             dy = 16
         game.game_surface.blit(dsurf, (dx, dy))
-    # Flags for each boss defeated — at 10+, one big flag only
-    if game.bosses_defeated >= 10:
-        fx = stage_x + stage_surf.get_width() + 12
-        game._draw_boss_flag(game.game_surface, fx, 12, big=True)
-    elif game.bosses_defeated > 0:
-        fx = stage_x + stage_surf.get_width() + 10
-        fy = 18
-        for i in range(game.bosses_defeated):
-            game._draw_boss_flag(game.game_surface, fx + i * 18, fy, big=False)
-
-    # Lives as mini ships
-    if game.player.infinite_lives:
-        inf = game.text_cache.get(game.font, t("lives_inf"), (110, 255, 150))
-        game.game_surface.blit(inf, (BASE_WIDTH // 2 - inf.get_width() // 2, 44))
-    n_lives = max(0, game.player.lives)
-    if n_lives > 0 and not game.player.infinite_lives:
-        gap = 6
-        iw = game.life_icon.get_width()
-        ih = game.life_icon.get_height()
-        total_w = n_lives * iw + (n_lives - 1) * gap
-        start_x = BASE_WIDTH // 2 - total_w // 2
-        for i in range(n_lives):
-            lx = start_x + i * (iw + gap)
-            ly = 44
-            # Extra life flash/shine on the new icon
-            if game.life_flash_timer > 0 and i == game.life_flash_index:
-                blink = int(game.life_flash_timer * 8) % 2 == 0
-                if blink:
-                    # bright glow under ship
-                    glow = pygame.Surface((iw + 10, ih + 10), pygame.SRCALPHA)
-                    pygame.draw.ellipse(glow, (255, 255, 120, 90), glow.get_rect())
-                    game.game_surface.blit(glow, (lx - 5, ly - 5))
-                    # white flash version
-                    white = game.life_icon.copy()
-                    white.fill((255, 255, 200, 0), special_flags=pygame.BLEND_RGBA_ADD)
-                    game.game_surface.blit(white, (lx, ly))
-                    game.game_surface.blit(game.life_icon, (lx, ly))
-            else:
-                game.game_surface.blit(game.life_icon, (lx, ly))
     if game.show_fps:
-        draw_fps_counter(game)
+        draw_fps_counter(game, playing=True)
 
 
 def draw_menu_title(game):
     """Title screen: animated logo and subtitle."""
-    if game.menu_screen in ("main",):
+    if game.menu_screen == "main":
+        game._draw_season_title(game.game_surface)
         # Animated fiery logo (fallback to text if frames missing)
         hide = getattr(game, "april_gag", "") == "boom"
         if not hide:
@@ -357,7 +305,7 @@ def draw_menu_title(game):
 
         # Subtitle glued under the logo bitmap (not over the menu)
         logo_h = game.logo_frames[0].get_height() if game.logo_frames else 100
-        sub = game._txt(game.font, t("subtitle"), (180, 160, 220))
+        sub = game._txt(game.menu_font, t("subtitle"), (208, 235, 255))
         game._title_sub_y = 8 + logo_h + 2
         game.game_surface.blit(sub, (BASE_WIDTH // 2 - sub.get_width() // 2, game._title_sub_y))
 
@@ -405,7 +353,7 @@ def draw_menu_screens(game):
         room = hint_bar.BAND_Y - 30 - base_y                 # down to the help bar, panel margin kept
         spacing = max(row_h, min(54, room // len(labels)))
         menu_ui.draw_rows(game, game.game_surface, font, labels, base_y, spacing, game.menu_index,
-                          pad_y=max(1, (spacing - row_h) // 2 - 2), min_width=330, panel_pad=(34, 12))
+                          pad_y=max(1, (spacing - row_h) // 2 - 2), min_width=335, pad_x=60, panel_pad=(18, 12), symbols=main_menu.MAIN)
 
     elif game.menu_screen == "arcade":
         draw_arcade(game)
@@ -431,8 +379,7 @@ def draw_menu_screens(game):
         if getattr(game, "keybind", None) is not None:
             keybind_screen.draw(game)                      # the screen "Keys and buttons", over the options
         else:
-            hdr = game._txt(game.medium_font, t("options"), menu_ui.TITLE)
-            game.game_surface.blit(hdr, (BASE_WIDTH // 2 - hdr.get_width() // 2, 40))
+            _title(game, "options")
             draw_options(game, top=108)
 
 
@@ -441,6 +388,7 @@ TITLE_COLOR = menu_ui.TITLE          # the titles of the menu screens (one colou
 
 def _title(game, key, y=40):
     hdr = game._txt(game.medium_font, t(key), TITLE_COLOR)
+    menu_art.rule(game.game_surface, y+hdr.get_height()//2, hdr.get_width())
     game.game_surface.blit(hdr, (BASE_WIDTH // 2 - hdr.get_width() // 2, y))
 
 
@@ -498,10 +446,13 @@ def _gauge(surf, right, cy, fill, steps, chosen):
     width = steps * seg_w + (steps - 1) * gap
     x0 = right - width
     lit = int(round(max(0.0, min(1.0, fill)) * steps))
-    on = menu_ui.SEL_EDGE if chosen else (170, 175, 205)
+    on = menu_ui.SEL_EDGE if chosen else menu_art.ICE
     for i in range(steps):
         r = pygame.Rect(x0 + i * (seg_w + gap), cy - seg_h // 2, seg_w, seg_h)
-        pygame.draw.rect(surf, on if i < lit else (50, 52, 72), r, border_radius=3)
+        pygame.draw.rect(surf, (33,51,74), r, border_radius=2)
+        if i < lit:
+            pygame.draw.rect(surf, on, r.inflate(-2,-2), border_radius=2)
+            pygame.draw.line(surf,(245,250,255),(r.left+2,r.top+2),(r.right-3,r.top+2))
     return x0
 
 
@@ -544,6 +495,10 @@ def draw_options(game, top):
         cy = box.y + 12 + i * row_h + row_h // 2
         chosen = i == game.menu_index
         greyed = game._option_greyed(key)
+        if i:
+            pygame.draw.line(surf, (26, 50, 76), (box.x+24, cy-28), (box.right-24, cy-28))
+        ink = menu_ui.SEL_EDGE if chosen else (50, 80, 105) if greyed else menu_art.ICE
+        pygame.draw.rect(surf, ink, (box.x+15, cy-8, 3, 16), border_radius=1)
         if chosen:
             menu_ui.highlight(surf, pygame.Rect(box.x + 10, cy - row_h // 2 + 3, box.w - 20, row_h - 6))
         if key == "reset_hs":
@@ -571,7 +526,7 @@ def draw_options(game, top):
             surf.blit(img, (right - img.get_width(), cy - img.get_height() // 2))
             continue
         fill = game._option_fill(key)
-        vcol = menu_ui.TEXT_SEL if chosen else (205, 205, 230)
+        vcol = menu_ui.TEXT_SEL if chosen else menu_art.ICE
         if fill is not None:
             steps = 5 if key == "rumble" else 10
             x = _value_with_arrows(game, surf, small, value, right, cy, chosen, vcol)
@@ -641,7 +596,7 @@ def draw_extras(game):
     surf = game.game_surface
     _title(game, "extras_title")
     small = getattr(game, "body_font", None) or game.font
-    width, top, step, h = 860, 96, 94, 82
+    width, top, step, h = 984, 96, 94, 82
     ready = mame_addon.addon_ready()
     for i, name in enumerate(main_menu.EXTRAS):
         chosen = i == game.menu_index
@@ -651,16 +606,23 @@ def draw_extras(game):
         else:
             menu_ui.panel(surf, box, radius=10, edge_w=1)
         off = name == "addon" and not ready
+        extras_art.badge(surf, name, box.x+51, box.centery, chosen, off)
+        edge = menu_ui.SEL_EDGE if chosen else extras_art.STEEL
+        pygame.draw.line(surf, edge, (box.x+95, box.y+16), (box.x+95, box.bottom-16))
+        if chosen:
+            x, y = box.right-29, box.centery
+            pygame.draw.lines(surf, edge, False, [(x-6,y-9),(x+3,y),(x-6,y+9)], 3)
         if off:
             col = menu_ui.TEXT_OFF_SEL if chosen else menu_ui.TEXT_OFF
         else:
             col = menu_ui.TEXT_SEL if chosen else (170, 175, 200)
         head = game._txt(game.medium_font, t(main_menu.EXTRAS_TITLES[name]), col)
-        surf.blit(head, (box.x + 28, box.y + 8))
+        surf.blit(head, (box.x + 119, box.y + 8))
         text = t("addon_missing") if off else t("extras_%s_d" % name)
-        line = game._wrap_ui(text, small, width - 56)[0]
-        desc = game._txt(small, line, (205, 208, 228) if chosen and not off else (140, 145, 170))
-        surf.blit(desc, (box.x + 28, box.y + 48))
+        desc = game._txt(small, text, (217, 225, 238) if chosen and not off else (159, 177, 201))
+        if desc.get_width() > width-174:
+            desc = pygame.transform.smoothscale_by(desc, (width-174)/desc.get_width())
+        surf.blit(desc, (box.x + 119, box.y + 60 - desc.get_height()//2))
 
 
 def draw_menu_footer(game):
@@ -670,94 +632,62 @@ def draw_menu_footer(game):
         ver = getattr(game, "_ver_surf", None)
         if ver is None:
             vf = fonts.text(13)
-            ver = vf.render("v1.8.1", True, (110, 110, 130))
+            ver = vf.render("v2.0.0", True, (110, 110, 130))
             game._ver_surf = ver
         if bar:
             hint_bar.draw_for(game, game.game_surface, right=ver)
-        game._draw_season_title(game.game_surface)
     elif game.menu_screen in ("options", "arcade", "extras") and bar:
         hint_bar.draw_for(game, game.game_surface)
 
 
 def draw_hs_enter(game):
     """High-score entry: three initials."""
+    game.game_surface.blit(menu_art.horizon(False), (0,0))
     cy = 100 + game.big_font.get_height() // 2
-    img = announce.draw(game, game.game_surface, t("new_record"), "reward", "major", (BASE_WIDTH // 2, cy))
+    title = t("new_record")
+    px, py = announce.LEVELS["major"]["pad"]
+    font = announce.fit_font(game, "major", title, pad_x=px)
+    w, h = font.size(title)
+    plate = pygame.Rect(0, 0, w+2*px, h+2*py)
+    plate.center = (BASE_WIDTH//2, cy)
+    menu_ui.highlight(game.game_surface, plate, radius=16)
+    announce.draw(game, game.game_surface, title, "reward", "major", plate.center,
+                  color=menu_ui.TEXT_SEL, show_plate=False)
     if game.hotseat or getattr(game, "play_mode", "solo") == "coop":
         who = game._txt(game.font, t("player_n").format(n=game.hs_slot_label), (255, 200, 120))
         game.game_surface.blit(who, (BASE_WIDTH // 2 - who.get_width() // 2, 44))
 
     # everything below hangs from the bottom of the plate (its height follows the font that fits the text)
-    plate_bottom = cy + img.get_height() // 2 + announce.LEVELS["major"]["pad"][1]
-    score_y = max(180, plate_bottom + 14)
+    score_y = max(180, plate.bottom + 14)
     shift = score_y - 180
 
-    sc = game._txt(game.font, f"{t('score_label')} : {game.format_score(game.score)}", (200, 255, 180))
+    sc = game._txt(game.font, f"{t('score_label')} : {game.format_score(game.score)}", (169, 236, 255))
+    menu_art.rule(game.game_surface, score_y + sc.get_height()//2, sc.get_width())
     game.game_surface.blit(sc, (BASE_WIDTH // 2 - sc.get_width() // 2, score_y))
 
-    hint = game._txt(game.font, t("enter_initials_hint"), (180, 180, 220))
+    hint = game._txt(game.font, t("enter_initials_hint"), menu_ui.TEXT)
     game.game_surface.blit(hint, (BASE_WIDTH // 2 - hint.get_width() // 2, 240 + shift))
 
-    # Three letters
-    letter_spacing = 70
-    start_x = BASE_WIDTH // 2 - letter_spacing
     for i, ch in enumerate(game.hs_name):
-        col = (255, 255, 120) if i == game.hs_char_index else (220, 220, 255)
-        letter = game._txt(game.big_font, ch, col)
-        lx = start_x + i * letter_spacing - letter.get_width() // 2
-        game.game_surface.blit(letter, (lx, 320 + shift))
-        if i == game.hs_char_index:
-            pygame.draw.line(
-                game.game_surface, (255, 220, 100),
-                (lx, 400 + shift), (lx + letter.get_width(), 400 + shift), 3
-            )
+        selected = i == game.hs_char_index
+        x, y = BASE_WIDTH//2 + (i-1)*126, 398+shift
+        socket = pygame.Rect(x-54,y-68,108,136)
+        if selected:
+            menu_ui.highlight(game.game_surface, socket, radius=12)
+            for sign in (-1,1):
+                tip = y + sign*53
+                pygame.draw.lines(game.game_surface, menu_ui.SEL_EDGE, False,
+                                  [(x-9,tip-sign*6),(x,tip),(x+9,tip-sign*6)], 3)
+        else:
+            menu_ui.panel(game.game_surface, socket)
+        letter = game._txt(game.big_font, ch, menu_ui.row_colour(selected))
+        game.game_surface.blit(letter, letter.get_rect(center=(x,y)))
 
     hint_bar.draw_for(game, game.game_surface)
 
 
 def draw_hs_table(game):
-    """High-score table after a game."""
-    title = game._txt(game.big_font, t("high_scores"), menu_ui.TITLE)
-    game.game_surface.blit(title, (BASE_WIDTH // 2 - title.get_width() // 2, 40))
-
-    added = getattr(game, "hs_just_added", None) or []
-    if len(added) >= 2:
-        parts = [f"P{e['pid']} {game.format_score(e['score'])}" for e in sorted(added, key=lambda e: e['pid'])]
-        sc = game._txt(game.font, f"{t('your_scores')} : " + "  —  ".join(parts), (200, 255, 180))
-    else:
-        sc = game._txt(game.font, f"{t('your_score')} : {game.format_score(game.score)}", (200, 255, 180))
-    game.game_surface.blit(sc, (BASE_WIDTH // 2 - sc.get_width() // 2, 110))
-
-    entries = game.hs_entries if game.hs_entries else []
-    base_y = 160
-    score_right = BASE_WIDTH // 2 + 170
-    menu_ui.panel(game.game_surface, pygame.Rect(BASE_WIDTH // 2 - 260, base_y - 14, 520, 15 * 28 + 30))
-    for i in range(15):
-        rank = i + 1
-        if i < len(entries):
-            name = entries[i]["name"]
-            score = entries[i]["score"]
-            added = getattr(game, "hs_just_added", None) or []
-            highlight = any(e.get("score") == score and e.get("name") == name for e in added)
-            if not highlight:
-                highlight = (game.hs_submitted and score == game.score and name == "".join(game.hs_name))
-            col = (255, 230, 120) if highlight else (200, 200, 230)
-            game._draw_hs_row(
-                game.game_surface, base_y + i * 28, rank,
-                name, score, col, score_right,
-                coop=bool(entries[i].get("coop")),
-                ship=entries[i].get("ship"),
-                ship2=entries[i].get("ship2"),
-                veteran=bool(entries[i].get("veteran")),
-                tint=entries[i].get("tint"),
-            )
-        else:
-            game._draw_hs_row(
-                game.game_surface, base_y + i * 28, rank,
-                "---", None, (100, 100, 120), score_right,
-            )
-
-    hint_bar.draw_for(game, game.game_surface)
+    highscores_screen.draw_highscores(game, after_run=True)
 
 
 def draw_hotseat_overlays(game):
@@ -805,11 +735,20 @@ def draw_pause(game):
             draw_options(game, top=92)
     else:
         title = game._txt(game.big_font, t("pause"), menu_ui.TITLE)
-        game.game_surface.blit(title, (BASE_WIDTH // 2 - title.get_width() // 2, 200))
+        surf = game.game_surface
+        cx = BASE_WIDTH // 2
+        menu_art.rule(surf, 208, title.get_width())
+        surf.blit(title, title.get_rect(center=(cx,208)))
+        pygame.draw.circle(surf, menu_ui.PANEL_FILL, (cx,126), 34)
+        for r, col in ((34,menu_ui.PANEL_EDGE),(29,menu_art.ICE)):
+            pygame.draw.circle(surf, col, (cx,126), r, 2)
+        for dx in (-10,3):
+            pygame.draw.rect(surf, menu_art.ICE, (cx+dx,113,7,26))
         row_h = game.medium_font.get_linesize()
         menu_ui.draw_rows(game, game.game_surface, game.medium_font,
-                          [t(main_menu.pause_title(name, bool(getattr(game, "adventure", None)))) for name in main_menu.PAUSE], 300, 55, game.pause_index,
-                          pad_y=(55 - row_h) // 2 - 3, min_width=360, panel_pad=(26, 16))
+                          [t(main_menu.pause_title(name, bool(getattr(game, "adventure", None)))) for name in main_menu.PAUSE], 285, 60, game.pause_index,
+                          pad_y=(60 - row_h) // 2 - 3, min_width=360, pad_x=62, panel_pad=(20, 18),
+                          symbols=main_menu.PAUSE)
     hint_bar.draw_for(game, game.game_surface)
 
 
@@ -844,12 +783,16 @@ def draw_question(game, title_font, title, question, index, title_col=menu_ui.TI
                       pad_y=6, min_width=160, back_panel=False)
 
 
-def draw_fps_counter(game):
+def draw_fps_counter(game, playing=False):
     """FPS counter, top right."""
     game._fps_timer = getattr(game, "_fps_timer", 0.0) + getattr(game, "dt", 0.016)
     if game._fps_timer >= 0.25:
         game._fps_timer = 0.0
         game._fps_display = int(round(game.clock.get_fps()))
+    if playing:
+        fps_surf = hud_display.text(game, f"{game._fps_display} FPS", 16, (120,220,120), 90)
+        game.game_surface.blit(fps_surf, (54, 82) if game.adventure else (BASE_WIDTH//2+99, 50))
+        return
     fps_surf = game.text_cache.get(
         game.font, f"{getattr(game, '_fps_display', 0)} FPS", (120, 220, 120)
     )

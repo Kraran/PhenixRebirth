@@ -139,17 +139,42 @@ def fit_font(game, level, text, max_width=MAX_WIDTH, pad_x=0):
     return font
 
 
-def plate(width, height, level, color):
+def metal(surf, accent):
+    """Paint a cut metal bezel on a transparent surface, leaving its centre dark."""
+    w, h = surf.get_size()
+    cut = min(16, h//4, w//5)
+    pts = [(cut,0),(w-cut-1,0),(w-1,cut),(w-1,h-cut-1),
+           (w-cut-1,h-1),(cut,h-1),(0,h-cut-1),(0,cut)]
+    base = (5, 12, 26)
+    pygame.draw.polygon(surf, base+(218,), pts)
+    for y in range(1, h//2):
+        ink = mix(base, accent, .22*(1-2*y/h)**3)
+        x = max(1, cut-y)
+        pygame.draw.line(surf, ink+(230,), (x,y),(w-x-1,y))
+    pygame.draw.lines(surf, shade(accent,.68), True, pts, 2)
+    for x, sign in ((cut,1),(w-1-cut,-1)):
+        end = x+sign*min(70,w//5)
+        pygame.draw.line(surf, mix(accent,(255,255,255),.6), (x,0),(end,0),2)
+        pygame.draw.line(surf, accent, (x,h-2),(end,h-2),2)
+        for i in range(3):
+            a = x+sign*(3+6*i)
+            pygame.draw.line(surf, accent, (a,6),(a+sign*3,3),2)
+
+
+def plate(width, height, level, color, *, framed=False):
     """The dark plate behind an announcement (kept from one frame to the next)."""
     spec = LEVELS[level]
-    key = (int(width), int(height), level, tuple(color))
+    key = (int(width), int(height), level, tuple(color), framed)
     surf = _plates.get(key)
     if surf is None:
         surf = pygame.Surface((key[0], key[1]), pygame.SRCALPHA)
         rect = surf.get_rect()
-        pygame.draw.rect(surf, (0, 0, 0, spec["plate"]), rect, border_radius=8)
-        if spec["border"]:
-            pygame.draw.rect(surf, tuple(color) + (110,), rect, spec["border"], border_radius=8)
+        if framed or color == SUCCESS:
+            metal(surf, (83, 255, 174) if color == SUCCESS else color)
+        else:
+            pygame.draw.rect(surf, (0, 0, 0, spec["plate"]), rect, border_radius=8)
+            if spec["border"]:
+                pygame.draw.rect(surf, tuple(color) + (110,), rect, spec["border"], border_radius=8)
         if len(_plates) >= 48:
             _plates.clear()
         _plates[key] = surf

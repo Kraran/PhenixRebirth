@@ -508,6 +508,30 @@ def test_a_landing_in_the_game_adds_the_score_then_ends_the_mission(run):
     assert "lander_deimos" in g.story.state["cleared"]
 
 
+@pytest.mark.parametrize("kind", ld.PAD_SIZES)
+@pytest.mark.parametrize("zoom", ld.ZOOMS)
+def test_deck_matches_contact_line_and_beacons_confirm_touchdown(kind, zoom):
+    form = _form()
+    view = lv.View(form.style)
+    pad = dict(form.terrain.pads[0], w=ld.PAD_SIZES[kind], kind=kind)
+    form.terrain.pads = [pad]
+    surface = pygame.Surface((lv.W, lv.H), pygame.SRCALPHA)
+    for landed in (False, True):
+        form.phase = "landed" if landed else "flying"
+        form.pad = pad if landed else None
+        surface.fill((0, 0, 0, 0))
+        view._pads(surface, form, zoom, pad["x"], pad["y"])
+        x, y = int(lv.CX), int(lv.CY)
+        # Use pygame's opaque mask threshold for the antialiased edge.
+        mask = pygame.mask.from_surface(surface)
+        assert mask.get_at((x, y)) and not mask.get_at((x, y - 1))
+        for side in (-1, 1):
+            bx = round(x + side * (pad["w"] / 2 + 2) * zoom)
+            by = round(y - 30 * zoom)
+            lamp = surface.get_at((bx + max(2, round(4 * zoom)), by))
+            assert (lamp.g > lamp.r) == landed
+
+
 def test_the_hud_and_the_end_message_are_drawn(run):
     g, form, pad = _land_in_game(run)
     surf = g.screen if hasattr(g, "screen") else pygame.display.get_surface()

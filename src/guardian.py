@@ -5,6 +5,7 @@ import math
 import random
 
 import pygame
+import enemy_motion
 
 import fire_death
 import guardian_parts
@@ -43,7 +44,7 @@ def art():
         strip = pygame.image.load(asset_path("sprites", "guardian", "laser.png")).convert_alpha()
         fw = strip.get_width() // LASER_FRAMES
         laser = [strip.subsurface((i * fw, 0, fw, strip.get_height())).copy() for i in range(LASER_FRAMES)]
-        _ART = frames, laser
+        _ART = enemy_motion.rows("guardian", 40, 2) or frames, laser
     return _ART
 
 
@@ -246,7 +247,8 @@ class Guardian:
 
     def _pose(self):
         row = int(self.charge > 0 or self.firing > 0)
-        return row, int(self.anim) % 4
+        count = len(self.frames[row])
+        return row, int(self.anim * count / 4) % count
 
     def _wing_centre(self, side):
         row, frame = self._pose()
@@ -682,6 +684,7 @@ def warm_gargoyle_ash(stages=(3, 4)):
     so that a burning gargoyle never holds the game: with both wings, and with only one (a gargoyle often loses a wing to
     the shots of the ship before a laser burns it). The two kinds of small birds a laser can burn are made too."""
     from enemy import BigBird, Enemy
+    parts()  # Prepare every damage state before the first squad enters play.
     state = random.getstate()
     try:
         for stage in (1, 2):

@@ -299,7 +299,7 @@ def test_a_boss_picture_follows_the_boss_table(run, monkeypatch):
 def test_gargoyles_beat_their_wings(run):
     hub = _hub()
     frames = {pygame.image.tostring(bestiary_art.animated("garg3", i * 0.03), "RGBA") for i in range(60)}
-    assert len(frames) == 2
+    assert len(frames) >= 18
 
 
 def test_every_enemy_has_a_picture_of_a_sensible_size(run):

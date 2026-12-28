@@ -1,4 +1,4 @@
-# Phenix Rebirth - Missions de l'Aventure (v1.8.1)
+# Phenix Rebirth - Missions de l'Aventure (v2.0.0)
 
 Liste des 70 missions de `src/story_state.py` (`MISSIONS`), écrite par `python docs/manual/make_story_missions.py` : ne pas la modifier à la main.
 

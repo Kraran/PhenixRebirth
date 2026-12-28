@@ -28,13 +28,13 @@ from settings import BASE_WIDTH, BASE_HEIGHT
 
 BAND_H = 46                       # height of the band at the bottom of the screen
 BAND_Y = BASE_HEIGHT - BAND_H
-BAND_ALPHA = 168                  # the band lets the stars show through a little, like the Adventure panels
-BAND_COLOR = (10, 10, 22)
-LINE_COLOR = (70, 70, 110)
-LABEL_COLOR = (190, 190, 220)
+BAND_ALPHA = 232                  # the band lets the stars show through a little, like the Adventure panels
+BAND_COLOR = (5, 13, 26)
+LINE_COLOR = (57, 110, 150)
+LABEL_COLOR = (192, 218, 237)
 LIT_COLOR = (255, 220, 120)
-CAP_FILL = (36, 36, 56)
-CAP_EDGE = (130, 130, 175)
+CAP_FILL = (19, 42, 68)
+CAP_EDGE = (92, 178, 221)
 CAP_TEXT = (240, 240, 250)
 DPAD_OFF = (52, 52, 74)
 DPAD_ON = (235, 235, 250)
@@ -179,6 +179,10 @@ def band():
         _band = pygame.Surface((BASE_WIDTH, BAND_H), pygame.SRCALPHA)
         _band.fill(BAND_COLOR + (BAND_ALPHA,))
         pygame.draw.line(_band, LINE_COLOR + (255,), (0, 0), (BASE_WIDTH, 0), 1)
+        for x in (24, BASE_WIDTH-92):
+            for i in range(4):
+                a = x+14*i
+                pygame.draw.line(_band,(64,169,215),(a,0),(a+8,0),2)
     return _band
 
 

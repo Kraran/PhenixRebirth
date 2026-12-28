@@ -19,6 +19,7 @@ import controls
 import fonts
 import keybind_pad
 import menu_ui
+import terminal_art as ui
 from i18n import t
 from settings import BASE_HEIGHT, BASE_WIDTH
 
@@ -43,7 +44,7 @@ CAP_EMPTY_EDGE = (60, 60, 85)
 ORANGE = (255, 170, 80)
 HEAD = (255, 210, 140)
 BODY = (200, 200, 230)
-DIM = (110, 110, 144)
+DIM = (151, 185, 210)
 
 
 class State:
@@ -413,7 +414,11 @@ def _cap(surf, rect, img, kind, modified=False):
         menu_ui.panel(surf, rect, radius=8, edge=CAP_EDGE, fill=CAP_FILL, alpha=255, edge_w=1)
     else:
         menu_ui.panel(surf, rect, radius=8, edge=CAP_EMPTY_EDGE, fill=(20, 21, 32), alpha=120, edge_w=1)
-    surf.blit(img, (rect.centerx - img.get_width() // 2, rect.centery - img.get_height() // 2))
+    if kind != "empty":
+        pygame.draw.line(surf, ui.GOLD if kind == "on" else ui.STEEL,
+                         (rect.x+10,rect.bottom-4),(rect.right-10,rect.bottom-4),2)
+    img = ui.fit(img, rect.w-10)
+    surf.blit(img, img.get_rect(center=(rect.centerx,rect.centery-1)))
     if modified:
         pygame.draw.circle(surf, ORANGE, (rect.right - 3, rect.top + 3), 6)
         pygame.draw.circle(surf, (40, 24, 8), (rect.right - 3, rect.top + 3), 6, 1)
@@ -437,6 +442,7 @@ def draw(game):
     tick(game, float(getattr(game, "dt", 0.0) or 0.0))
     surf = game.game_surface
     hdr = game._txt(game.medium_font, t("opt_keybinds").upper(), menu_ui.TITLE)
+    ui.menu_art.rule(surf, 40+hdr.get_height()//2, hdr.get_width())
     surf.blit(hdr, (BASE_WIDTH // 2 - hdr.get_width() // 2, 40))
     labels = [t("kb_tab").format(n=i + 1) for i in range(len(TABS) - 1)] + [t("kb_tab_pad")]
     draw_frame.draw_tab_strip(game, labels, st.tab, 108, focused=False)
@@ -491,8 +497,9 @@ def _draw_list(game, st):
             menu_ui.highlight(surf, row)
         col = menu_ui.TEXT_SEL if chosen else menu_ui.TEXT
         if name in ACTION_ROWS:
-            lab = game._txt(game.font, t("act_" + name), col)
-            surf.blit(lab, (row.x + 18, row.centery - lab.get_height() // 2))
+            ui.action(surf, name, row.x+29, row.centery, ui.GOLD if chosen else ui.ICE)
+            lab = ui.fit(game._txt(game.font, t("act_" + name), col), s1.x-row.x-61)
+            surf.blit(lab, (row.x+50, row.centery-lab.get_height()//2))
             slots, defaults = b.slots(profile, name), b.default_slots(profile, name)
             rects = _slot_rects(row)
             for k in range(bindings.SLOTS):
@@ -535,7 +542,8 @@ def _draw_help(game, st):
         title, body = t("kb_defaults"), t("kb_help_defaults")
     else:
         title, body = t("hint_back"), ""
-    surf.blit(game._txt(game.font, title, HEAD), (x, RIGHT.y + 16))
+    surf.blit(ui.fit(game._txt(game.font, title, HEAD), w), (x, RIGHT.y + 16))
+    ui.rail(surf, x, RIGHT.y+51, w)
     body_font = getattr(game, "body_font", None) or game.font
     y = RIGHT.y + 60
     paragraphs = [body] if body else []
@@ -575,6 +583,15 @@ def _draw_help(game, st):
     yb -= img.get_height()
     pygame.draw.circle(surf, ORANGE, (x + 6, yb + img.get_height() // 2), 6)
     surf.blit(img, (x + 20, yb))
+    if yb-top_end >= 72 and name in ACTION_ROWS:
+        cx, cy = RIGHT.centerx, (top_end+yb)//2
+        for i in range(-9,10):
+            for j in range(-1,2):
+                key = pygame.Rect(cx+i*19-8,cy+j*19-8,16,16)
+                if abs(i) >= 2:
+                    pygame.draw.rect(surf, ui.STEEL, key, 1, border_radius=3)
+        pygame.draw.circle(surf, ui.ICE, (cx,cy),25,2)
+        ui.action(surf, name, cx, cy, ui.GOLD)
     st.layout = (top_end, yb)              # what the top and the bottom of the panel took (a test checks they never meet)
 
 
@@ -583,7 +600,8 @@ def _dialog(game, w, h, edge=menu_ui.PANEL_EDGE):
     surf.blit(game._dim_overlay(170), (0, 0))
     r = pygame.Rect(0, 0, w, h)
     r.center = (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 20)
-    menu_ui.panel(surf, r, radius=14, alpha=240, edge=edge)
+    menu_ui.panel(surf, r, radius=14, alpha=249, edge=edge)
+    ui.rail(surf, r.x+24, r.y+12, r.w-48, edge)
     return r
 
 
@@ -625,10 +643,7 @@ def _draw_wait(game, st):
     surf.blit(img, (box.centerx - img.get_width() // 2, box.centery - img.get_height() // 2))
     y = box.bottom + 30
     bar = pygame.Rect(r.x + 30, y, r.w - 60, 6)
-    pygame.draw.rect(surf, (36, 36, 56), bar, border_radius=3)
-    fill = bar.copy()
-    fill.w = int(bar.w * max(0.0, min(1.0, st.wait_left / WAIT_SEC)))
-    pygame.draw.rect(surf, menu_ui.SEL_EDGE, fill, border_radius=3)
+    ui.timer(surf, bar, st.wait_left / WAIT_SEC)
     left = max(1, int(st.wait_left + 0.999))
     _centered(game, surf, game.menu_font, t("kb_wait_timeout").format(n=left), DIM, r.centerx, y + 16)
 
