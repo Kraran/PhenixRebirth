@@ -122,7 +122,7 @@ endobj
 endobj
 16 0 obj
 <<
-/Author (Franck Fornasari \(Kraran\)) /CreationDate (D:20261228211742+01'00') /Creator (docs/manual/build_manual.py) /Keywords () /ModDate (D:20261228211742+01'00') /Producer (ReportLab PDF Library - \(opensource\)) 
+/Author (Franck Fornasari \(Kraran\)) /CreationDate (D:20261228212223+01'00') /Creator (docs/manual/build_manual.py) /Keywords () /ModDate (D:20261228212223+01'00') /Producer (ReportLab PDF Library - \(opensource\)) 
   /Subject () /Title (Phenix Rebirth \204 Manuel du joueur v2.0.0) /Trapped /False
 >>
 endobj
@@ -133,10 +133,10 @@ endobj
 endobj
 18 0 obj
 <<
-/Filter [ /ASCII85Decode /FlateDecode ] /Length 549
+/Filter [ /ASCII85Decode /FlateDecode ] /Length 576
 >>
 stream
-Gas2F9lJc?%#46M'g-@sYTia+l+!G/Yb>?hbSbTf`CZ:O7:LI9Z]BT#g.o<i-jBdN/W"l3QQh".L\ga[&+I#\b:*HHPT(a#%a&RSPf<@uNO*.!d+H8N1lCfX6Mmm`qfJGmZM4FI&]U2[/&UL9;lt8]#o9mFU6[_TXF@B2kRB&R\=>JErbJi.PJ#RJ.uMNX(q9%_Voi%S8S2g?:'@_g@THlW8J<rmM5j.`M$]`Ah?!f4hL`deZCpN*Em'tL4=T0,cS,%^lK6@3`T.r?(@^:+0j2_-6hp`D7@/nKj?it_m/VKm?19(u+EeU@)79;CcSI%LNQ3aD^?#!lD/*H8B]+o'^pL6/46r]r*mWssKFEZioFetp-6&0lIiV8<SDgGua'J@b!8Kd#)@k#s?0,MRk'_OCP?FD'5`1]+qW'82R(k/u_b[sZh/ikpi11f>>Q8m9H.:IqN8rFc^MhHP[3iq#n>H.gDh#Sc0=U>t]ddPm=OkI)KCoftRU\Oin=spS^\o$C3PBrV_fJ+)4#YPZ4@;a%@7k\9Ad&lu!:jI"1B~>endstream
+Gas2F9lJc?%#46M(%6.cJJBWUP)^KM$ldoCadd4'?C\r:;^?PL2#I(BURfoZJ79't_A(,T,t3R9_u4ei"5Xg'QnVW=XMKo:MCXXDlpjOb=ge?AC_G%D#302]q`V"WFItZen2[4QMD=?qL%Ru8CTV4t[in(i:nB5>GAtqCV`]'@?Uq%PZ?,cJ,`n!(s.!a3Gp=do]9kGBmT["?PIt%b99+p10Q-9Q:SfYlK$DFh>mRrVZDem;/nq=(k+KjqmXiPBjaF`B[XGcZnl*0ckL3s0&d?U]^q!ctZ,<X.2]q5C.pUBiiFY9FcX*BV7ks:,.1#f5JV$Wi]\:[+J]<Kd7WF0a]YO,*b#FtNJbQ!UpRA%7O<K6\d@j:gZG*_!PahUhrIbGH6m@):i.R9<Q,(]d:"lVa@tTPRq<&$nH)PKERmXfhNfNH"`He("_0H6)N+01jl&<UJ>t,mMo[3?[)=6:(E;a80h\MghNLdpGCtSdNp7tu09'c_2\uY,@Dp56#VL?*UKq\ptqG;%63oI_4</25Rqgn]-T:qLu#Db9f.`c72;r,DKA;G9]B\gC:L?pSl?FZ!~>endstream
 endobj
 19 0 obj
 <<
@@ -208,17 +208,17 @@ xref
 0000536068 00000 n 
 0000536390 00000 n 
 0000536497 00000 n 
-0000537137 00000 n 
-0000540108 00000 n 
-0000543396 00000 n 
-0000546075 00000 n 
-0000549007 00000 n 
-0000552284 00000 n 
-0000555617 00000 n 
+0000537164 00000 n 
+0000540135 00000 n 
+0000543423 00000 n 
+0000546102 00000 n 
+0000549034 00000 n 
+0000552311 00000 n 
+0000555644 00000 n 
 trailer
 <<
 /ID 
-[<561c81b67d97ff9ebb2ebe6d17592931><561c81b67d97ff9ebb2ebe6d17592931>]
+[<4c993d5ee4165e1cc5f921a16497eb37><4c993d5ee4165e1cc5f921a16497eb37>]
 % ReportLab generated PDF document -- digest (opensource)
 
 /Info 16 0 R
@@ -226,5 +226,5 @@ trailer
 /Size 26
 >>
 startxref
-558349
+558376
 %%EOF
