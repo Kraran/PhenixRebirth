@@ -284,7 +284,14 @@ def build(lang):
         w = 354.0
         h = w * ih / iw
         x, y = (PAGE_W - w) / 2, PAGE_H - 84 - h
+        # Exclude the obsolete v1.0 banner printed on the original artwork.
+        c.saveState()
+        frame = c.beginPath()
+        frame.rect(x, y + 0.08 * h, w, 0.92 * h)
+        c.clipPath(frame, stroke=0)
         c.drawImage(img, x, y, w, h)
+        c.restoreState()
+        y += 0.08 * h
         c.setFillColor(TEXT)
         c.setFont("Helvetica-Bold", 13)
         c.drawCentredString(PAGE_W / 2, y - 28, meta.get("cover_title", ""))

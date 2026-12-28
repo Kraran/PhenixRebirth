@@ -1,4 +1,4 @@
-"""The small asteroid of the background (Dinkinesh) is a short film: its moon turns around it, very slowly."""
+"""Animated background asteroids and their still-image fallbacks."""
 import random
 
 import pygame
@@ -9,6 +9,7 @@ from starfield import ANIMATED, Planet, Starfield
 from test_smoke import run  # noqa: F401  (fixture)
 
 DINK = "asteroid_dinkinesh.png"
+PALLAS = "asteroid_pallas.png"
 
 
 @pytest.fixture
@@ -24,10 +25,10 @@ def only(monkeypatch):
 def test_the_film_file_holds_exactly_the_announced_cells(run):
     info = ANIMATED[DINK]
     Planet._cache.clear()
-    Planet._load_film(DINK)
-    strip = Planet._load_image(info["strip"])
-    assert strip.get_width() % info["frames"] == 0
-    assert strip.get_width() // info["frames"] >= 40 and strip.get_height() >= 40
+    film = Planet._load_film(DINK)
+    assert len(film) == info["frames"] == 1440
+    assert film[0].get_size() == (168,120)
+    assert film.archive.testzip() is None
 
 
 def test_a_dinkinesh_rock_has_its_film_and_keeps_the_size_of_the_still(run, only):
@@ -41,7 +42,7 @@ def test_a_dinkinesh_rock_has_its_film_and_keeps_the_size_of_the_still(run, only
 
 def test_the_cells_have_a_transparent_background_and_a_rock(run, only):
     p = only(DINK)
-    for i in (0, 36, 72, 108):
+    for i in (0, 360, 720, 1080):
         cell = p.film[i]
         assert cell.get_at((0, 0)).a == 0
         opaque = sum(1 for x in range(0, cell.get_width(), 3) for y in range(0, cell.get_height(), 3)
@@ -49,25 +50,23 @@ def test_the_cells_have_a_transparent_background_and_a_rock(run, only):
         assert opaque > 100
 
 
-def test_one_turn_is_slow_and_comes_back_to_where_it_began(run, only):
-    info = ANIMATED[DINK]
-    p = only(DINK)
+@pytest.mark.parametrize("name,period", [(DINK, 48), (PALLAS, 24)])
+def test_one_turn_is_slow_and_comes_back_to_where_it_began(run, only, name, period):
+    info = ANIMATED[name]
+    p = only(name)
     start = p._cell()
     step = info["period"] / info["frames"]
-    assert info["period"] >= 30 and step >= 0.25                       # much slower than the 6 s video
-    p.t = 0.0
-    seen = []
-    t = 0.0
-    while t < info["period"] - 1e-6:
-        p.t = t
-        seen.append(id(p._cell()))
-        t += step / 2
-    assert len(set(seen)) == info["frames"]                          # every cell is shown, none twice in a row
-    p.t = info["period"]
-    assert p._cell() is start                                         # back to the first picture
+    assert info["period"] == period and step == pytest.approx(1/30)
+    for i in range(info["frames"]):
+        frame = p._cell()
+        assert p._last_cell == (p.first_cell+i) % info["frames"]
+        p.update(step/2)
+        assert p._cell() is frame
+        p.update(step/2)
+    assert pygame.image.tobytes(p._cell(), "RGBA") == pygame.image.tobytes(start, "RGBA")
 
 
-def test_the_picture_changes_only_a_few_times_a_second(run, only):
+def test_the_picture_changes_thirty_times_a_second(run, only):
     p = only(DINK)
     changes, last = 0, id(p._cell())
     for _ in range(60 * 10):                                          # ten seconds at 60 fps
@@ -76,7 +75,7 @@ def test_the_picture_changes_only_a_few_times_a_second(run, only):
         now = id(p._cell())
         changes += now != last
         last = now
-    assert 20 <= changes <= 40                                       # 3 cells a second at the most
+    assert changes == 300
 
 
 def test_a_cell_is_scaled_once_and_then_kept(run, only):
@@ -117,17 +116,27 @@ def test_the_flipped_rock_flips_every_cell(run, only):
     assert pygame.image.tobytes(cell, "RGBA") == pygame.image.tobytes(pygame.transform.flip(plain, True, False), "RGBA")
 
 
-def test_the_other_rocks_stay_still_pictures(run, only):
-    for name in ("asteroid_pallas.png", "mars.png"):
-        p = only(name)
-        assert p.film is None
-        p.t = 20.0
-        assert p._cell() is p.image
+def test_pallas_rotates_without_clipping(run, only):
+    p = only(PALLAS)
+    assert len(p.film) == 720
+    for i in (0, 180, 360, 540):
+        bounds = p.film[i].get_bounding_rect()
+        assert 0 < bounds.left < bounds.right < 192
+        assert 0 < bounds.top < bounds.bottom < 192
+    assert pygame.image.tobytes(p.film[0], "RGBA") != pygame.image.tobytes(p.film[180], "RGBA")
 
 
-def test_a_missing_film_file_falls_back_to_the_still(run, only, monkeypatch):
-    monkeypatch.setitem(ANIMATED, DINK, dict(ANIMATED[DINK], strip="nothing_here.png"))
-    p = only(DINK)
+def test_mars_stays_still(run, only):
+    p = only("mars.png")
+    assert p.film is None
+    p.t = 20.0
+    assert p._cell() is p.image
+
+
+@pytest.mark.parametrize("name", [DINK, PALLAS])
+def test_a_missing_film_file_falls_back_to_the_still(run, only, monkeypatch, name):
+    monkeypatch.setitem(ANIMATED, name, dict(ANIMATED[name], archive="nothing_here.zip"))
+    p = only(name)
     assert p.film is None and p._cell() is p.image
 
 

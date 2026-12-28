@@ -240,7 +240,7 @@ def test_each_module_adds_a_shot_to_the_salvo(run, count):
     surf = pygame.Surface((1280, 720))
     p.draw(surf)
     s = mods[0]
-    tip = surf.get_at((int(s["x"]) - 2, int(s["y"]) + 1))[:3]
+    tip = surf.get_at((int(s["x"]) - 2, int(s["y"]) + 7))[:3]
     assert tip == gyro.SHOT_COLOURS["shield"][0]                      # in the light of the modules of the Shield
 
 

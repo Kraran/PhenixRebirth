@@ -393,16 +393,17 @@ def test_the_scenes_to_watch_again_stay_on_steel_with_the_lit_row(run):
         any(c[2] > c[0] + 40 for c in (s.get_at((x, 148))[:3] for x in range(100, 300)))    # the blue heading
 
 
-def test_the_extras_are_holographic_signs_and_the_chosen_one_is_gold(run):
+@pytest.mark.parametrize("addon,first,second", [(False, 96, 230), (True, 82, 190)])
+def test_the_extras_are_holographic_signs_and_the_chosen_one_is_gold(run, monkeypatch, addon, first, second):
     g = run.game
     hub = _hub(g, "extras")
+    monkeypatch.setattr(hub, "addon_ready", lambda: addon)
     hub.extras_index = 1
     s = _hangar_pixels(g, hub)
-    assert s.get_at((640, 96))[:3] == phobos_ui.HOLO_EDGE                        # the first sign: its blue edge
-    tops = [y for y in range(100, 600) if s.get_at((640, y))[:3] == phobos_ui.LIT_EDGE]
-    assert tops and 228 <= tops[0] <= 236                                              # the second sign is the lit one
-    assert not any(s.get_at((640, y))[:3] == phobos_ui.LIT_EDGE for y in range(100, 225))   # the first one is not
-    head = [s.get_at((x, y))[:3] for x in range(238, 500) for y in range(110, 145)]
+    assert s.get_at((640, first))[:3] == phobos_ui.HOLO_EDGE
+    tops = [y for y in range(first, 600) if s.get_at((640, y))[:3] == phobos_ui.LIT_EDGE]
+    assert tops and second - 2 <= tops[0] <= second + 6
+    head = [s.get_at((x, y))[:3] for x in range(238, 500) for y in range(first + 14, first + 49)]
     assert any(c[0] < 150 and c[2] > 200 and c[1] > 150 for c in head)                  # the head of an unlit sign: blue glass text
 
 

@@ -14,7 +14,16 @@ import math
 import random
 from settings import *
 from errlog import log_exc
-import bullet_halo
+import combat_fx
+import enemy_motion
+from functools import lru_cache
+
+
+@lru_cache(maxsize=16)
+def _sprite(path):
+    """The same immutable key poses are used throughout the formation."""
+    return pygame.image.load(path).convert_alpha()
+
 
 class EnemyBullet:
     def __init__(self, x, y, stage=1):
@@ -34,10 +43,7 @@ class EnemyBullet:
     def draw(self, surface):
         if not self.alive:
             return
-        bullet_halo.draw_halo(surface, self.x, self.y + 6)
-        # Same pink as stage-1 birds, all stages / boss fodder
-        pygame.draw.rect(surface, (255, 80, 200), (int(self.x) - 3, int(self.y), 6, 12))
-        pygame.draw.rect(surface, (255, 180, 255), (int(self.x) - 1, int(self.y), 2, 12))
+        combat_fx.hostile(surface, self.x, self.y)
 
     def get_hitbox(self):
         prev = getattr(self, "prev_y", self.y)
@@ -79,6 +85,9 @@ SWARM_ENDLESS = 10 ** 6           # the reserve of an endless swarm (BONUS FINAL
 
 
 class Enemy:
+    # Invaders and other variants reuse draw() without running Enemy.__init__.
+    launch = None
+
     def __init__(self, x, y, formation_index=0, stage=1):
         self.x = float(x)
         self.y = float(y)
@@ -115,6 +124,7 @@ class Enemy:
         self.glow_len = 0.35 + random.uniform(-0.08, 0.12)
         if stage in (1, 2):
             self.frames = self._load_bird_frames(stage)
+            self.flight = enemy_motion.birds(stage) if len(self.frames) == 4 else ()
             self.image = self.frames[0]
             self.width = self.image.get_width()
             self.height = self.image.get_height()
@@ -142,7 +152,7 @@ class Enemy:
         for n in names:
             p = os.path.join(base, n)
             if os.path.exists(p):
-                frames.append(pygame.image.load(p).convert_alpha())
+                frames.append(_sprite(p))
         if not frames:
             self.width, self.height = 36, 28
             return [self._create_bird_sprite(stage=stage)]
@@ -206,13 +216,14 @@ class Enemy:
         self.shoot_cooldown = max(0.0, self.shoot_cooldown - dt)
         if self.frames and len(self.frames) >= 2:
             t = self.anim_t + self.anim_phase
-            flap = int(t * self.flap_rate) % 2
             glow_phase = t % self.glow_period
             self.eye_glow = glow_phase < self.glow_len
-            idx = flap
-            if self.eye_glow and len(self.frames) >= 4:
-                idx = flap + 2
-            self.image = self.frames[idx]
+            if self.flight:
+                self.frame_i = enemy_motion.bird_index(t * self.flap_rate, self.eye_glow)
+                self.image = self.flight[self.frame_i]
+            else:
+                self.frame_i = int(t * self.flap_rate) % 2
+                self.image = self.frames[self.frame_i]
 
     def update(self, dt, formation_offset_x=0.0, player_x=0.0):
         if not self.alive:
@@ -234,6 +245,9 @@ class Enemy:
         
         if self.state == "diving":
             sm = getattr(self, 'speed_mult', 1.0)
+            if self.launch:
+                # Integrate the original dive independently of the exit curve.
+                origin_x, origin_y, self.x, self.y = self.launch
             self.y += ENEMY_DIVE_SPEED * sm * dt
             
             # Soft steer toward this bird's own lane — not a shared player X
@@ -242,6 +256,22 @@ class Enemy:
             self.x += dx * 0.55 * dt
             self.x += math.sin(self.time * 5.5 + self.formation_index) * 36 * dt
             self.x = max(20, min(BASE_WIDTH - 20, self.x))
+
+            if self.launch:
+                # Rejoin the original lane and timing. Collisions and shots
+                # always use the visible position, including during ejection.
+                height = origin_y - self.start_y
+                distance = self.y - self.start_y
+                span = min(2.5 * height, BASE_HEIGHT)
+                t = min(1., distance / span)
+                if t < 1:
+                    self.launch = (origin_x, origin_y, self.x, self.y)
+                    blend = t*t*(3 - 2*t)
+                    self.x = origin_x + (self.x - origin_x)*blend
+                    # Keep descending even when the saucer is near the floor.
+                    self.y += height*(1-t)**(.8*span/height)
+                else:
+                    self.launch = None
             
             if self.y > BASE_HEIGHT + 50:
                 if random.random() < 0.18:
@@ -277,6 +307,14 @@ class Enemy:
         
         self.rect.center = (int(self.x), int(self.y))
 
+    def launch_from_port(self, x, y):
+        self.launch = (x, y, self.x, self.y)
+        self.x, self.y = x, y
+        self.rect.center = (round(x), round(y))
+
+    def _exit_scale(self):
+        return .42 + .58 * math.sin(self.time * math.pi / .40)
+
     def start_dive(self, player_x):
         if self.state != "formation" or not self.alive or self.dying:
             return
@@ -309,13 +347,11 @@ class Enemy:
 
     def _get_white_image(self):
         if self._white_image is None:
-            w, h = self.image.get_size()
-            white = pygame.Surface((w, h), pygame.SRCALPHA)
-            for y in range(h):
-                for x in range(w):
-                    r, g, b, a = self.image.get_at((x, y))
-                    if a > 20:
-                        white.set_at((x, y), (255, 255, 255, a))
+            white = pygame.Surface(self.image.get_size(), pygame.SRCALPHA)
+            alpha = pygame.surfarray.array_alpha(self.image)
+            alpha[alpha <= 20] = 0
+            pygame.surfarray.pixels_alpha(white)[:] = alpha
+            pygame.surfarray.pixels3d(white)[alpha > 0] = 255
             self._white_image = white
         return self._white_image
 
@@ -338,6 +374,11 @@ class Enemy:
             scaled = pygame.transform.scale(img, (w, h))
             scaled.set_alpha(alpha)
             surface.blit(scaled, (int(self.x - w // 2), int(self.y - h // 2)))
+        elif self.launch and self.time < .20:
+            scale = self._exit_scale()
+            size = (round(self.width * scale), round(self.height * scale))
+            img = pygame.transform.smoothscale(self.image, size)
+            surface.blit(img, img.get_rect(center=(round(self.x), round(self.y))))
         else:
             draw_x = int(self.x - self.width // 2)
             draw_y = int(self.y - self.height // 2)
@@ -346,6 +387,11 @@ class Enemy:
     def get_hitbox(self):
         if self.dying or not self.alive:
             return pygame.Rect(0, 0, 0, 0)
+        if self.launch and self.time < .20:
+            scale = self._exit_scale()
+            rect = pygame.Rect(0, 0, round(self.hitbox_w * scale), round(self.hitbox_h * scale))
+            rect.center = round(self.x), round(self.y)
+            return rect
         return pygame.Rect(
             self.x - self.hitbox_w // 2,
             self.y - self.hitbox_h // 2,
@@ -698,6 +744,8 @@ class EnemyFormation:
 class BigBird:
     """Large gargoyle-like predator. Layered transparent wings."""
 
+    WING_GROW = 0.8
+
     def __init__(self, x, y, formation_index=0, stage=3):
         self.x = float(x)
         self.y = float(y)
@@ -735,8 +783,9 @@ class BigBird:
         self.flap = random.uniform(0, 6.28)
         self.flap_speed = random.uniform(10.0, 14.0)
 
+        self.wing_poses = ()
         if stage in (3, 4) and self._load_garg_sprites(stage):
-            pass
+            self.wing_poses = enemy_motion.wings(stage)
         else:
             self.body_img = self._build_body(stage)
             self.wing_up = self._build_wing(up=True, stage=stage)
@@ -757,9 +806,9 @@ class BigBird:
         base = asset_path("sprites")
         prefix = "garg4" if stage >= 4 else "garg3"
         try:
-            self.body_img = pygame.image.load(os.path.join(base, f"{prefix}_body.png")).convert_alpha()
-            self.wing_up = pygame.image.load(os.path.join(base, f"{prefix}_wing_up.png")).convert_alpha()
-            self.wing_down = pygame.image.load(os.path.join(base, f"{prefix}_wing_down.png")).convert_alpha()
+            self.body_img = _sprite(os.path.join(base, f"{prefix}_body.png"))
+            self.wing_up = _sprite(os.path.join(base, f"{prefix}_wing_up.png"))
+            self.wing_down = _sprite(os.path.join(base, f"{prefix}_wing_down.png"))
         except Exception:
             return False
         return True
@@ -995,17 +1044,23 @@ class BigBird:
             self.alive = False
             self.dying = False
 
+    def wing_pose(self, angle):
+        if self.wing_poses:
+            return self.wing_poses[enemy_motion.wing_index(angle)]
+        if math.sin(angle) > 0:
+            return self.wing_up, self.wing_up_right, -5
+        return self.wing_down, self.wing_down_right, 5
+
     def _spawn_detach_wings(self):
         """Horizontal drift of remaining wings after a body kill."""
-        wing_up = math.sin(self.flap) > 0
-        wing_src = self.wing_up if wing_up else self.wing_down
-        flap_y = -5 if wing_up else 5
+        wing_src, right_src, flap_y = self.wing_pose(self.flap)
         bw = self.body_img.get_width()
         ww = wing_src.get_width()
+        overlap = enemy_motion.wing_overlap(wing_src)
         wy = self.y + flap_y
         if self.wing_left:
             self.detach_wings.append({
-                "x": self.x - bw / 2 - ww / 2 + 6,
+                "x": self.x - bw / 2 - ww / 2 + overlap,
                 "y": wy,
                 "vx": -340.0,
                 "rot": 0.0,
@@ -1015,13 +1070,13 @@ class BigBird:
             })
         if self.wing_right:
             self.detach_wings.append({
-                "x": self.x + bw / 2 + ww / 2 - 6,
+                "x": self.x + bw / 2 + ww / 2 - overlap,
                 "y": wy,
                 "vx": 340.0,
                 "rot": 0.0,
                 "vr": 70.0,
                 "alive": True,
-                "img": self.wing_up_right if wing_up else self.wing_down_right,
+                "img": right_src,
             })
 
     def hit_wing(self, side):
@@ -1097,9 +1152,7 @@ class BigBird:
         if not self.alive:
             return
 
-        wing_up = math.sin(self.flap) > 0
-        wing_src = self.wing_up if wing_up else self.wing_down
-        flap_y = -5 if wing_up else 5
+        wing_src, right_src, flap_y = self.wing_pose(self.flap)
         bw = self.body_img.get_width()
         bh = self.body_img.get_height()
         ww = wing_src.get_width()
@@ -1108,9 +1161,10 @@ class BigBird:
         by = int(self.y - bh // 2)
         # Attach wings just outside the body so destroying a wing
         # never looks like carving the torso
-        wing_y = int(self.y - wh // 2 + flap_y)
-        left_x = int(self.x - bw // 2 - ww + 6)
-        right_x = int(self.x + bw // 2 - 6)
+        wing_y = by + bh // 2 - wh // 2 + flap_y
+        overlap = enemy_motion.wing_overlap(wing_src)
+        left_x = bx - ww + overlap
+        right_x = bx + bw - overlap
 
         if self.dying:
             if int(getattr(self, "hit_flash_frames", 0) or 0) > 0:
@@ -1138,11 +1192,19 @@ class BigBird:
                                    int(w["y"] - img.get_height() / 2)))
             return
 
-        # Wings behind body
+        # Regrowth is visual only. Hitboxes and firing still use the full timer.
+        grow_l = self.wing_left_timer - (self.WING_REGEN - self.WING_GROW)
+        grow_r = self.wing_right_timer - (self.WING_REGEN - self.WING_GROW)
         if self.wing_left:
             surface.blit(wing_src, (left_x, wing_y))
+        elif grow_l > 0:
+            combat_fx.growing_wing(surface, wing_src, bx, by+bh//2, flap_y,
+                                   -1, self.stage, grow_l/self.WING_GROW, overlap)
         if self.wing_right:
-            surface.blit(self.wing_up_right if wing_up else self.wing_down_right, (right_x, wing_y))
+            surface.blit(right_src, (right_x, wing_y))
+        elif grow_r > 0:
+            combat_fx.growing_wing(surface, right_src, bx+bw, by+bh//2, flap_y,
+                                   1, self.stage, grow_r/self.WING_GROW, overlap)
 
         surface.blit(self.body_img, (bx, by))
 
@@ -1156,8 +1218,8 @@ class BigBird:
                 self._wing_stub = stub
                 self._wing_stub_right = pygame.transform.flip(stub, True, False)
             sy = int(self.y - 4)
-            if not self.wing_left:
+            if not self.wing_left and grow_l < .12:
                 surface.blit(stub, (int(self.x - bw // 2 - 4), sy))
-            if not self.wing_right:
+            if not self.wing_right and grow_r < .12:
                 surface.blit(self._wing_stub_right,
                              (int(self.x + bw // 2 - 6), sy))

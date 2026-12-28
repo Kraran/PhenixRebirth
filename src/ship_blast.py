@@ -9,8 +9,10 @@ import math
 import random
 
 import pygame
+import numpy as np
 
 import asteroids
+import combat_fx
 from ship_burn import _source
 
 DURATION = 2.4
@@ -88,31 +90,30 @@ class ShipBlast:
         w, h = img.get_size()
         cx, cy = w / 2.0, h / 2.0
         rng = self.rng
-        pix = [(x, y, img.get_at((x, y))) for y in range(h) for x in range(w) if img.get_at((x, y)).a > 24]
-        if not pix:
+        # Same scan order and nearest-seed tie breaking, without a Python loop per pixel.
+        rgba = np.frombuffer(pygame.image.tobytes(img, "RGBA"), np.uint8).reshape(h, w, 4)
+        ys, xs = np.nonzero(rgba[:, :, 3] > 24)
+        if not len(xs):
             return []
-        n = min(SHARDS, len(pix))
-        seeds = [(p[0], p[1]) for p in rng.sample(pix, n)]
-        groups = [[] for _ in seeds]
-        for x, y, c in pix:
-            best = min(range(n), key=lambda i: (x - seeds[i][0]) ** 2 + (y - seeds[i][1]) ** 2)
-            groups[best].append((x, y, c))
+        n = min(SHARDS, len(xs))
+        seeds = rng.sample(range(len(xs)), n)
+        xs, ys = xs.astype(np.int32), ys.astype(np.int32)
+        groups = ((xs[:, None] - xs[seeds])**2 + (ys[:, None] - ys[seeds])**2).argmin(axis=1)
         shards = []
-        for g in groups:
-            if not g:
-                continue
-            x0, x1 = min(p[0] for p in g), max(p[0] for p in g)
-            y0, y1 = min(p[1] for p in g), max(p[1] for p in g)
-            surf = pygame.Surface((x1 - x0 + 1, y1 - y0 + 1), pygame.SRCALPHA)
-            for x, y, c in g:
-                surf.set_at((x - x0, y - y0), c)
+        for i in range(n):
+            mask = groups == i
+            x, y = xs[mask], ys[mask]
+            x0, y0 = x.min(), y.min()
+            tile = np.zeros((y.max()-y0+1, x.max()-x0+1, 4), np.uint8)
+            tile[y-y0, x-x0] = rgba[y, x]
+            surf = pygame.image.frombytes(tile.tobytes(), (tile.shape[1], tile.shape[0]), "RGBA")
             big = pygame.transform.scale(surf, (max(1, int(surf.get_width() * self.shard_k)), max(1, int(surf.get_height() * self.shard_k))))
             hot = big.copy()
             hot.fill((190, 90, 10, 0), special_flags=pygame.BLEND_RGB_ADD)
             dark = big.copy()
             dark.fill((70, 62, 58, 255), special_flags=pygame.BLEND_RGB_MULT)
-            mx = sum(p[0] for p in g) / len(g) - cx
-            my = sum(p[1] for p in g) / len(g) - cy
+            mx = float(x.mean()) - cx
+            my = float(y.mean()) - cy
             d = math.hypot(mx, my)
             if d < 0.5:
                 a = rng.uniform(0, math.tau)
@@ -163,13 +164,16 @@ class ShipBlast:
         grow = 1.0 - math.exp(-t * 6.0)
         heat = max(0.0, 1.0 - t / 1.1)
         if heat > 0.0:
-            asteroids._add_glow(surface, _scaled((255, 70, 20), heat), (x, y), (60 + 230 * grow) * self.size)
-            asteroids._add_glow(surface, _scaled((255, 150, 50), heat), (x, y), (40 + 150 * grow) * self.size)
-            asteroids._add_glow(surface, _scaled((255, 230, 150), heat * heat), (x, y), (24 + 80 * grow) * self.size)
+            asteroids.add_fireball(surface, (x, y), (
+                (_scaled((255, 70, 20), heat), (60 + 230 * grow) * self.size),
+                (_scaled((255, 150, 50), heat), (40 + 150 * grow) * self.size),
+                (_scaled((255, 230, 150), heat * heat), (24 + 80 * grow) * self.size),
+            ))
         # the hull in pieces, glowing and then charred, each with a spark of light behind it while it is hot
+        shard_light = _scaled((255, 140, 40), 1.0 - t / 0.9)
         for s in self.shards:
-            if t < 0.9:
-                asteroids._add_glow(surface, _scaled((255, 140, 40), 1.0 - t / 0.9), (s.x, s.y), 16 * self.size)
+            if shard_light[0]:
+                asteroids._add_glow(surface, shard_light, (s.x, s.y), 16 * self.size)
             if t < 0.14:
                 img = s.imgs[0]
             elif t < 0.8:
@@ -190,24 +194,25 @@ class ShipBlast:
                 color = _mix((255, 250, 200), (255, 70, 15), min(1.0, u * 1.4))
                 color = _scaled(color, 1.0 - u * u)
                 pygame.draw.line(surface, color, (px, py), (px - ux * tail, py - uy * tail), width)
+                combat_fx.light(surface, px, py, 8, (255, 140, 50), round((1-u)*5)/10)
+                pygame.draw.circle(surface, _scaled((255, 250, 210), 1-u), (int(px), int(py)), width)
         # the embers that drift away and flicker
         for vx, vy, life, phase in self.embers:
             u = t / life
             if 0.0 <= u < 1.0:
                 ex, ey = x + self.vx * t + vx * t * (1.0 - 0.3 * u), y + self.vy * t + vy * t * (1.0 - 0.3 * u)
                 flicker = 0.65 + 0.35 * math.sin(t * 22.0 + phase)
-                asteroids._add_glow(surface, _scaled((255, 130, 40), (1.0 - u) * flicker), (ex, ey), 9 * self.size)
+                tint = _scaled((255, 130, 40), (1.0 - u) * flicker)
+                if tint[0]:
+                    asteroids._add_glow(surface, tint, (ex, ey), 9 * self.size)
         # the white flash at the start
         if t < FLASH_TIME:
             k = 1.0 - t / FLASH_TIME
-            asteroids._add_glow(surface, _scaled((255, 255, 235), k), (x, y), (150 + 260 * (1.0 - k)) * self.size)
+            asteroids.add_fireball(surface, (x, y), ((_scaled((255, 255, 235), k), (150 + 260 * (1.0 - k)) * self.size),))
         # the shock rings
         for delay, reach in RINGS:
             u = (t - delay) / RING_TIME
             if 0.0 <= u < 1.0:
                 radius = reach * self.size / EFFECT_SIZE * (1.0 - (1.0 - u) ** 2.2)
-                d = int(radius * 2 + 10)
-                ring = pygame.Surface((d, d))
                 color = _scaled(_mix((255, 245, 215), (255, 120, 60), u), (1.0 - u) ** 1.3)
-                pygame.draw.circle(ring, color, (d // 2, d // 2), max(1, int(radius)), 3 if u < 0.6 else 2)
-                surface.blit(ring, (int(x - d / 2), int(y - d / 2)), special_flags=pygame.BLEND_RGB_ADD)
+                combat_fx.wave(surface, (int(x), int(y)), max(1, int(radius)), 3 if u < .6 else 2, color)

@@ -8,6 +8,7 @@ Play modes: solo, hot-seat (alternating), coop (simultaneous). Options cover
 controls, autofire, volumes, session audio mix, rumble, display, GPU present,
 VSync, refresh cap, bezels, FPS counter, CRT scanlines and language.
 Cheats on the high-score menu: LV02–LV99, LIVE, PHEN, VNOV.
+v2.0.0 — Titane hull, Spectre systems, Rubis shield, animated bezels, new flight effects and Adventure UI.
 v1.8.1 — PlayStation and Nintendo pads, the reflective coating bought at the workshop, the clips of the scenes
 started again when ffmpeg gives no picture.
 v1.8.0 — the antimatter missile against the Guardians, the flags of the languages, the language of the
@@ -38,6 +39,7 @@ Architecture notes:
 This file is intentionally large; split only if a future refactor needs it.
 """
 import pygame
+import enemy_motion
 import math
 import re
 import sys
@@ -55,6 +57,7 @@ import invaders
 from invaders import InvaderFormation
 import crt
 import announce
+import bezel_art
 import bindings
 import controls
 import pad_map
@@ -101,7 +104,10 @@ import input_events
 import menu_sfx
 import menu_fx
 import hint_bar
+import menu_art
+import extras_art
 import menu_ui
+import terminal_art as ui
 import jukebox_ui
 import loading
 import lander_view
@@ -257,7 +263,10 @@ class Game:
             ld.step(0.02, lambda: (game_init.init_input_menu(self), game_init.init_settings(self, soft)), 0.1)
             ld.step(0.42, lambda: game_init.init_audio_and_layout(self, soft), 1.2)
             ld.step(0.08, prepare_background_assets, 0.2)      # decode optional scenery before any combat frames
-        self._invalidate_present_cache()     # (the first frame of the game is laid out as before the bar: on the canvas)
+        # Reuse the cabinet already composed for the final loading frame.
+        # A later size or theme change still invalidates it through _flip_frame.
+        self._layout_viewport()
+        self._present_size = self.screen.get_size()
 
     # --- Audio state machine (menu / game-over / in-game silence) ---
     def _apply_audio_mix(self):
@@ -791,6 +800,7 @@ class Game:
         iy = py + dy / tnorm
         self.explosions.append(self._boom(ix, iy, kind="shield"))
         ship.shield_flash = 1
+        ship.shield_bearing = math.atan2(dy / b, dx / a)
         ship.shield_punch = 0.10
         self.shake_amount = max(self.shake_amount, 2.0)
         try:
@@ -1012,7 +1022,7 @@ class Game:
             enemy.detach_pops.clear()
 
     def _draw_phenix_gauge(self, ship=None, gx=18, gy=100, align="left"):
-        """HUD: 10-segment Phenix gauge + fire around label from level 3."""
+        """Draw the ship energy, activation threshold and cooldown."""
         return hud_gauge.draw_phenix_gauge(self, ship, gx, gy, align)
 
 
@@ -1483,6 +1493,7 @@ class Game:
             ship.y = BASE_HEIGHT + 60
             ship.x = xs[min(i, len(xs) - 1)]
             ship.engine_intensity = 1.0
+        self._entry_age = 0.0
         self.stage_transition = "arrive"
         self.transition_timer = 0.0
         self.input_grace = 0.5
@@ -1524,6 +1535,7 @@ class Game:
 
     def _begin_run(self):
         """Start the chosen play mode after ship select."""
+        self._roll_run_bezel()
         mode = getattr(self, "play_mode", "solo")
         if mode == "hotseat":
             self.hotseat = True
@@ -1576,6 +1588,7 @@ class Game:
         self.life_thresholds = list(slot["life_thresholds"])
         self.boss_bird_timer = slot.get("boss_bird_timer", 1.2)
         self.stage_transition = None
+        self._entry_age = None
         self.transition_timer = 0.0
         self.explosions = []
         self.shake_amount = 0.0
@@ -2006,6 +2019,7 @@ class Game:
 
     def _begin_adventure(self, spec):
         """Launch a story mission. Arcade ship select and high scores stay out."""
+        self._roll_run_bezel()
         self.adventure = dict(spec)
         self.adventure.pop("first_help_read", None)
         antimatter.begin(self, self.adventure)        # the missile of Silent Sentinels IV, one per mission
@@ -2261,6 +2275,7 @@ class Game:
         """The wave `stage`: its formation (_setup_formation), then the Guardians that come with it in this mission (the
         Adventure: "guardians_at", {stage: how many}; src/guardian.py GuardianSquad)."""
         self.guardian_squad = None
+        self._entry_age = None
         self._setup_formation(stage)
         self._setup_guardian_squad()
 
@@ -2484,6 +2499,7 @@ class Game:
     def _start_at_stage(self, stage):
 
         """Cheat: jump straight into a stage from the menu."""
+        self._roll_run_bezel()
         self.started = True
         self.game_over = False
         self.hs_phase = None
@@ -2623,27 +2639,27 @@ class Game:
         else:
             fade = 1.0
         pulse = 0.45 + 0.55 * abs(math.sin(tcard * 4.2))
-        veil = pygame.Surface((BASE_WIDTH, BASE_HEIGHT), pygame.SRCALPHA)
-        veil.fill((90, 0, 0, int((70 + 50 * pulse) * fade)))
-        surface.blit(veil, (0, 0))
-        # One fast sweep (~0.85 s top → bottom)
-        y = int(tcard * 920) - 24
-        if -20 <= y <= BASE_HEIGHT + 20:
-            pygame.draw.rect(surface, (255, 80, 60), pygame.Rect(0, y, BASE_WIDTH, 3))
-            pygame.draw.rect(surface, (180, 20, 20), pygame.Rect(0, y + 4, BASE_WIDTH, 1))
+        veil = menu_art.defeat_light()
+        veil.set_alpha(round(255*fade))
+        surface.blit(veil, (0,0))
+        layer = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        centre = layer.get_rect().center
         msg = t("game_over")
-        col = announce.mix(announce.DANGER, (255, 110, 90), 0.5 * pulse)
-        centre = (BASE_WIDTH // 2, BASE_HEIGHT // 2)
+        col = announce.mix((255, 73, 42), (255, 149, 86), pulse)
+        img = announce.draw(self, layer, msg, "danger", "major", centre, color=col, glow=.4*pulse)
+        menu_art.defeat_frame(layer, img.get_width()+64, tcard, pulse)
         who = getattr(self, "go_card_player", None)
         if who:
             sub = self._txt(self.medium_font, t("player_n").format(n=int(who)), (255, 200, 120))
-            if fade < 0.99:
-                sub = sub.copy()
-                sub.set_alpha(int(255 * fade))
-            pad_y = announce.LEVELS["major"]["pad"][1]
-            top = centre[1] - self.big_font.get_height() // 2 - pad_y        # above the plate of the title
-            surface.blit(sub, (BASE_WIDTH // 2 - sub.get_width() // 2, top - sub.get_height() - 8))
-        announce.draw(self, surface, msg, "danger", "major", centre, color=col, glow=pulse, alpha=int(255 * fade))
+            layer.blit(sub, sub.get_rect(center=(centre[0],centre[1]-101)))
+        if self.play_mode == "coop":
+            label = "   /   ".join(f"P{n}  {self.format_score(p.score)}" for n,p in enumerate(self._ships(),1))
+        else:
+            label = f"{t('score_label')}  {self.format_score(self.score)}"
+        score = self._txt(self.font, label, (255,222,165))
+        layer.blit(score, score.get_rect(center=(centre[0],centre[1]+106)))
+        layer.set_alpha(round(255*fade))
+        surface.blit(layer, (0,0))
 
     def _begin_highscore_flow(self):
 
@@ -2759,9 +2775,25 @@ class Game:
 
 
 
+    def _bezel_theme(self):
+        """Keep the saved choice separate from the artwork used by the renderer."""
+        style = getattr(self, "bezel_style", "phoenix")
+        if style != "random":
+            return style
+        if not hasattr(self, "_random_bezel"):
+            self._random_bezel = random.SystemRandom().choice(tuple(bezel_art.THEMES))
+        return self._random_bezel
+
+    def _roll_run_bezel(self):
+        if getattr(self, "bezel_style", None) == "random":
+            previous = self._bezel_theme()
+            choices = [theme for theme in bezel_art.THEMES if theme != previous]
+            self._random_bezel = random.SystemRandom().choice(choices)
+            self._load_bezel_images()
+
     def _bezel_asset_names(self, style=None):
         """Return (left_file, right_file) for a bezel style id."""
-        style = style if style is not None else getattr(self, "bezel_style", "phoenix")
+        style = style if style is not None else self._bezel_theme()
         mapping = {
             "phoenix": ("bezel_left.png", "bezel_right.png"),
             "tesla": ("bezel_tesla_left.png", "bezel_tesla_right.png"),
@@ -2774,7 +2806,7 @@ class Game:
         """Load left/right arcade bezel artwork for the current style."""
         self.bezel_left_img = None
         self.bezel_right_img = None
-        style = getattr(self, "bezel_style", "phoenix")
+        style = self._bezel_theme()
         if style in (None, "", "off"):
             self._invalidate_present_cache()
             return
@@ -2835,14 +2867,21 @@ class Game:
 
     def _invalidate_present_cache(self):
         """Call when display mode / bezel style / window size changes."""
+        self._close_cabinet()
         self._bezel_blit_left = None
         self._bezel_blit_right = None
         self._bezel_cache_key = None
         self._present_size = None
 
+    def _close_cabinet(self):
+        if getattr(self, "_cabinet", None) is not None:
+            self._cabinet.close()
+            self._cabinet = None
+
     def _ensure_bezel_cache(self):
         """Scale bezel art once per panel size (not every frame)."""
         if not self.bezel_active:
+            self._close_cabinet()
             self._bezel_blit_left = None
             self._bezel_blit_right = None
             self._bezel_cache_key = None
@@ -2851,44 +2890,16 @@ class Game:
         vr = self.view_rect
         left_w = max(0, vr.x)
         right_w = max(0, sw - vr.right)
-        key = (left_w, right_w, sh, getattr(self, "bezel_style", "phoenix"), int(getattr(self, "monitor_index", 0) or 0))
+        theme = self._bezel_theme()
+        key = (left_w, right_w, sh, theme, int(getattr(self, "monitor_index", 0) or 0))
         if key == getattr(self, "_bezel_cache_key", None):
             return
+        self._close_cabinet()
+        self._cabinet = bezel_art.Cabinet(self.bezel_left_img, self.bezel_right_img,
+                                          theme, self.screen, vr)
+        self._bezel_blit_left = self._cabinet.left.output
+        self._bezel_blit_right = self._cabinet.right.output
         self._bezel_cache_key = key
-        self._bezel_blit_left = None
-        self._bezel_blit_right = None
-
-        def cover(img, panel_w, panel_h, align_right):
-            if img is None or panel_w < 8 or panel_h < 8:
-                return None
-            iw, ih = img.get_width(), img.get_height()
-            scale = max(panel_w / float(iw), panel_h / float(ih))
-            tw = max(1, int(iw * scale))
-            th = max(1, int(ih * scale))
-            # Fast scale once; convert for faster blit
-            scaled = pygame.transform.scale(img, (tw, th)).convert()
-            # Same pixel format as the display → blit without conversion
-            try:
-                if getattr(self, "screen", None) is not None:
-                    surf = pygame.Surface((panel_w, panel_h), 0, self.screen)
-                else:
-                    surf = pygame.Surface((panel_w, panel_h)).convert()
-            except Exception:
-                surf = pygame.Surface((panel_w, panel_h))
-            if align_right:
-                x = panel_w - tw
-            else:
-                x = 0
-            y = (panel_h - th) // 2
-            surf.blit(scaled, (x, y))
-            return surf
-
-        self._bezel_blit_left = cover(
-            getattr(self, "bezel_left_img", None), left_w, sh, True
-        )
-        self._bezel_blit_right = cover(
-            getattr(self, "bezel_right_img", None), right_w, sh, False
-        )
 
     def _flip_frame(self, shake_x=0, shake_y=0, direct=False):
         """Present game_surface: SCALED 1:1, or CPU blit + cached bezels.
@@ -2921,11 +2932,23 @@ class Game:
             self.screen.blit(self.game_surface, (shake_x, shake_y))
         elif self.bezel_active and vr.width > 0 and vr.height > 0:
             self._ensure_bezel_cache()
+            seconds = pygame.time.get_ticks()*.001
+            animated = getattr(self, "bezel_motion", True)
+            if animated:
+                self._cabinet.update(seconds)
+            else:
+                self._cabinet.show_still()
             if self._bezel_blit_left is not None:
                 self.screen.blit(self._bezel_blit_left, (0, 0))
             if self._bezel_blit_right is not None:
                 self.screen.blit(self._bezel_blit_right, (vr.right, 0))
+            if animated:
+                bezel_art.lamps(self.screen, vr, self._bezel_theme(), seconds)
             dest_x, dest_y = vr.x + shake_x, vr.y + shake_y
+            if direct:
+                # The centre has already been painted through the viewport.
+                pygame.display.flip()
+                return
             if shake_x == 0 and shake_y == 0 and vr.width > 0:
                 try:
                     dest = self.screen.subsurface(vr)
@@ -2936,8 +2959,23 @@ class Game:
                 except Exception:
                     self._present_game_scaled(vr, dest_x, dest_y)
             else:
-                self.screen.fill((0, 0, 0), vr)
-                self._present_game_scaled(vr, dest_x, dest_y)
+                # Clear only the strips exposed by camera shake on an opaque canvas.
+                if (self.game_surface.get_flags() & pygame.SRCALPHA or
+                        self.game_surface.get_colorkey() is not None or
+                        self.game_surface.get_alpha() not in (None, 255)):
+                    self.screen.fill((0, 0, 0), vr)
+                else:
+                    dx, dy = min(abs(shake_x), vr.w), min(abs(shake_y), vr.h)
+                    if dx:
+                        self.screen.fill(0, (vr.left if shake_x > 0 else vr.right-dx, vr.top, dx, vr.h))
+                    if dy:
+                        self.screen.fill(0, (vr.left, vr.top if shake_y > 0 else vr.bottom-dy, vr.w, dy))
+                previous = self.screen.get_clip()
+                try:
+                    self.screen.set_clip(vr)
+                    self._present_game_scaled(vr, dest_x, dest_y)
+                finally:
+                    self.screen.set_clip(previous)
         else:
             if not self._present_overwrites_screen(shake_x, shake_y):
                 self.screen.fill((0, 0, 0))
@@ -3375,6 +3413,7 @@ class Game:
             "bindings": bindings.current.to_dict(),
             "display_mode": self.display_mode,
             "bezel_style": getattr(self, "bezel_style", "phoenix"),
+            "bezel_motion": getattr(self, "bezel_motion", True),
             "monitor_index": int(getattr(self, "monitor_index", 0) or 0),
             "sfx_volume": self.sfx_volume,
             "music_volume": self.music_volume,
@@ -3649,7 +3688,7 @@ class Game:
         """Right-hand hint panel for the focused option."""
         if not key or key not in (
             "control", "coop_p1", "coop_p2", "keybinds", "autofire", "sfx", "music", "audio_mix", "ingame_music", "rumble", "display",
-            "bezel", "fps", "scanlines", "gpu", "vsync", "hz",
+            "bezel", "bezel_motion", "fps", "scanlines", "gpu", "vsync", "hz",
             "language", "reset_hs", "back", "gp_style", "gp_modules", "gp_missiles", "gp_reactor",
             "gp_guardians",
         ):
@@ -3676,14 +3715,18 @@ class Game:
                 "autofire": "opt_autofire", "sfx": "opt_sfx",
                 "music": "opt_music", "audio_mix": "opt_audio", "ingame_music": "opt_ingame", "rumble": "opt_rumble",
                 "display": "opt_display",
-                "bezel": "opt_bezel", "fps": "opt_fps", "scanlines": "opt_scanlines",
+                "bezel": "opt_bezel", "bezel_motion": "opt_bezel_motion", "fps": "opt_fps", "scanlines": "opt_scanlines",
                 "gpu": "opt_gpu", "vsync": "opt_vsync", "hz": "opt_hz",
                 "language": "opt_language", "reset_hs": "opt_reset_hs", "back": "opt_back",
                 "gp_style": "opt_gp_style", "gp_modules": "opt_gp_modules", "gp_missiles": "opt_gp_missiles",
                 "gp_reactor": "opt_gp_reactor", "gp_guardians": "opt_gp_guardians",
             }.get(key, "options"))
             hdr = self._txt(self.font, title, (255, 210, 140))
+            if hdr.get_width() > w-36:
+                hdr = pygame.transform.smoothscale_by(hdr, (w-36)/hdr.get_width())
             panel.blit(hdr, (18, 14))
+            pygame.draw.line(panel, extras_art.STEEL, (18, 49), (w-18, 49))
+            pygame.draw.line(panel, menu_ui.SEL_EDGE, (18, 49), (73, 49), 2)
             body = t("opt_help_" + key)
             yy = 58
             body_font = getattr(self, "body_font", None) or self.font
@@ -3691,6 +3734,7 @@ class Game:
                 surf = self._txt(body_font, line, (200, 200, 230))
                 panel.blit(surf, (18, yy))
                 yy += body_font.get_linesize() + 4
+            extras_art.option_diagram(panel, key, yy)
             hit = cache[ckey] = (panel, yy)
         panel, yy = hit
         self.game_surface.blit(panel, (x, y))
@@ -3709,7 +3753,7 @@ class Game:
         "control": "opt_control", "coop_p1": "opt_coop_p1", "coop_p2": "opt_coop_p2", "keybinds": "opt_keybinds",
         "autofire": "opt_autofire", "sfx": "opt_sfx", "music": "opt_music",
         "audio_mix": "opt_audio", "ingame_music": "opt_ingame", "rumble": "opt_rumble", "display": "opt_display",
-        "bezel": "opt_bezel", "fps": "opt_fps", "scanlines": "opt_scanlines", "gpu": "opt_gpu", "vsync": "opt_vsync",
+        "bezel": "opt_bezel", "bezel_motion": "opt_bezel_motion", "fps": "opt_fps", "scanlines": "opt_scanlines", "gpu": "opt_gpu", "vsync": "opt_vsync",
         "hz": "opt_hz", "language": "opt_language", "reset_hs": "opt_reset_hs",
         "gp_style": "opt_gp_style", "gp_modules": "opt_gp_modules", "gp_missiles": "opt_gp_missiles",
         "gp_reactor": "opt_gp_reactor", "gp_guardians": "opt_gp_guardians",
@@ -3723,7 +3767,9 @@ class Game:
         the classic style is chosen)."""
         if key in ("gp_modules", "gp_missiles", "gp_reactor", "gp_guardians"):
             return getattr(self, "gameplay_style", "classic") != "adventure"
-        return key == "bezel" and getattr(self, "display_mode", "fullscreen") != "fullscreen"
+        if key == "bezel_motion" and self.bezel_style == "off":
+            return True
+        return key in ("bezel", "bezel_motion") and getattr(self, "display_mode", "fullscreen") != "fullscreen"
 
     def _option_value(self, key):
         """The value shown for the option `key` ("" for the rows that are actions)."""
@@ -3765,6 +3811,8 @@ class Game:
                 return t("bezel_fullscreen_only")
             styles = getattr(self, "BEZEL_STYLES", [("off", "bezel_off"), ("phoenix", "bezel_phoenix")])
             return t({k: v for k, v in styles}.get(getattr(self, "bezel_style", "phoenix"), "bezel_phoenix"))
+        if key == "bezel_motion":
+            return t("bezel_animated" if self.bezel_motion else "bezel_static")
         if key == "fps":
             return t("yes") if self.show_fps else t("no")
         if key == "scanlines":
@@ -3934,8 +3982,13 @@ class Game:
         return clip.surface
 
     def _draw_addon_menu(self, surface):
-        hdr = self._txt(self.medium_font, t("addon"), menu_ui.TITLE)
-        surface.blit(hdr, (BASE_WIDTH // 2 - hdr.get_width() // 2, 40))
+        if self._door_picture() is not None:
+            phobos_ui.title(surface, self.medium_font, t("addon"), BASE_WIDTH//2, 28)
+        else:
+            surface.blit(menu_art.horizon(False), (0,0))
+            hdr = self._txt(self.medium_font, t("addon"), menu_ui.TITLE)
+            menu_art.rule(surface, 40+hdr.get_height()//2, hdr.get_width())
+            surface.blit(hdr, (BASE_WIDTH//2-hdr.get_width()//2, 40))
         sets = mame_addon.available_sets()
         if not sets:
             # nothing installed: the message alone, in a panel (no empty preview frame)
@@ -3945,37 +3998,38 @@ class Game:
             menu_ui.panel(surface, box)
             surface.blit(empty, (box.centerx - empty.get_width() // 2, box.centery - empty.get_height() // 2))
         else:
-            # the list and the preview side by side, same top, same height, the pair centred on the screen
-            fams = [mame_addon.family_of(sid) for sid, _label in sets]
-            gaps = sum(1 for a, b in zip(fams, fams[1:]) if a != b)
-            list_w, prev_w, gap, top = 650, 480, 28, 110
-            height = max(380, len(sets) * 32 + gaps * 16 + 40)
-            x0 = (BASE_WIDTH - (list_w + gap + prev_w)) // 2
-            box = menu_ui.panel(surface, pygame.Rect(x0, top, list_w, height))
-            frame = menu_ui.panel(surface, pygame.Rect(box.right + gap, top, prev_w, height))
-            list_x = box.x + 30
-            y = box.y + 20
-            focus = None
-            prev_fam = None
+            box = menu_ui.panel(surface, (52, 110, 672, 492))
+            frame = menu_ui.panel(surface, (748, 110, 480, 492), edge=ui.STEEL)
+            families = [mame_addon.family_of(sid) for sid, _ in sets]
+            gaps = sum(a != b for a,b in zip(families, families[1:]))
+            step = min(53, (box.h-40-18*gaps)//len(sets))
+            y = box.y + (box.h-step*len(sets)-gaps*18)//2
             for i, (sid, label) in enumerate(sets):
-                fam = mame_addon.family_of(sid)
-                if prev_fam is not None and fam != prev_fam:
-                    y += 16
-                prev_fam = fam
-                selected = (i == self.menu_index)
+                if i and families[i] != families[i-1]:
+                    ui.rail(surface, box.x+25, y+8, box.w-50)
+                    y += 18
+                selected = i == self.menu_index
+                row = pygame.Rect(box.x+14, y+2, box.w-28, step-4)
                 if selected:
-                    focus = sid
-                    menu_ui.highlight(surface, pygame.Rect(box.x + 12, y, box.w - 24, 32))
-                surf = self._txt(self.font, label, menu_ui.row_colour(selected))
-                surface.blit(surf, (list_x, y + 16 - surf.get_height() // 2))
-                y += 32
-            if focus:
-                snap = self._addon_clip_frame()
-                if snap is None:
-                    snap = self._addon_snap(focus)
-                if snap is not None:
-                    surface.blit(snap, (frame.centerx - snap.get_width() // 2,
-                                       frame.centery - snap.get_height() // 2))
+                    menu_ui.highlight(surface, row)
+                title, machine, year = ui.split_label(label)
+                ink = ui.GOLD if selected else ui.ICE
+                number = self._txt(self.menu_font, f"{i+1:02}", ink)
+                surface.blit(number, number.get_rect(center=(row.x+30,row.centery)))
+                pygame.draw.line(surface, ink, (row.x+57,y+14), (row.x+57,y+step-14))
+                for text, font, col, x, width in (
+                    (title, self.font, menu_ui.row_colour(selected), 76, 300 if machine else 540),
+                    (machine, self.menu_font, ink, 395, 148),
+                    (year, self.menu_font, (213,222,239), 564, 68)):
+                    if text:
+                        img = ui.fit(self._txt(font, text, col), width)
+                        surface.blit(img, img.get_rect(midleft=(row.x+x,row.centery)))
+                if selected:
+                    snap = self._addon_clip_frame()
+                    if snap is None:
+                        snap = self._addon_snap(sid)
+                    ui.cabinet(surface, frame, snap, title, i, len(sets))
+                y += step
         hint_bar.draw_for(self, surface)
 
     def _draw_logo(self, surface, center_x, top_y, ox=0.0, oy=0.0, angle=0.0):
@@ -4073,7 +4127,8 @@ class Game:
                 fp = asset_path("sprites", "season", f"{prefix}_{key}.png")
                 if os.path.isfile(fp):
                     try:
-                        corners[key] = pygame.image.load(fp).convert_alpha()
+                        corner = pygame.image.load(fp).convert_alpha()
+                        corners[key] = pygame.transform.smoothscale_by(corner, .62)
                     except Exception:
                         log_exc("game._season_load_corners")
             setattr(self, cache, corners)
@@ -4087,7 +4142,7 @@ class Game:
             fp = asset_path("sprites", "season", filename)
             if os.path.isfile(fp):
                 try:
-                    img = pygame.image.load(fp).convert_alpha()
+                    img = pygame.transform.smoothscale_by(pygame.image.load(fp).convert_alpha(), .70)
                 except Exception:
                     img = False
             else:
@@ -4103,10 +4158,10 @@ class Game:
             surface.blit(img, (BASE_WIDTH - img.get_width(), 0))
         if "bl" in corners:
             img = corners["bl"]
-            surface.blit(img, (0, BASE_HEIGHT - img.get_height()))
+            surface.blit(img, (0, hint_bar.BAND_Y - img.get_height()))
         if "br" in corners:
             img = corners["br"]
-            surface.blit(img, (BASE_WIDTH - img.get_width(), BASE_HEIGHT - img.get_height()))
+            surface.blit(img, (BASE_WIDTH - img.get_width(), hint_bar.BAND_Y - img.get_height()))
 
     def _draw_season_title(self, surface):
         """Corner overlay on the main menu only."""
@@ -4119,7 +4174,7 @@ class Game:
         if theme == "xmas":
             sack = self._season_load_png("_xmas_sack", "xmas_sack.png")
             if sack:
-                surface.blit(sack, (148, BASE_HEIGHT - sack.get_height() - 10))
+                surface.blit(sack, (85, hint_bar.BAND_Y - sack.get_height() - 8))
             self._season_blit_corners(surface, self._season_load_corners("xmas"))
             for b in self._season_bits:
                 if b["k"] == "snow":
@@ -4168,19 +4223,17 @@ class Game:
         if not frames:
             return
         t = float(getattr(self, "help_anim_t", 0.0)) + phase
-        flap = int(t * 5.2) % 2
         glow = (t % 2.2) < 0.38
-        idx = flap
-        if glow and len(frames) >= 4:
-            idx = flap + 2
-        img = frames[idx % len(frames)]
+        if getattr(bird, "flight", None):
+            img = bird.flight[enemy_motion.bird_index(t * 5.2, glow)]
+        else:
+            img = frames[int(t * 5.2) % len(frames)]
         surface.blit(img, (int(x - img.get_width() // 2), int(y - img.get_height() // 2)))
 
     def _draw_help_gargoyle(self, surface, bird, x, y, scale=0.55):
         """Draw animated gargoyle icon centered at (x, y)."""
-        wing_up = math.sin(self.help_anim_t * 10.0) > 0
-        wing_src = bird.wing_up if wing_up else bird.wing_down
-        flap_y = -2 if wing_up else 2
+        wing_src, _, offset = bird.wing_pose(self.help_anim_t * 10.0)
+        flap_y = round(offset * scale)
         body = pygame.transform.smoothscale(
             bird.body_img,
             (max(8, int(bird.body_img.get_width() * scale)),
@@ -4193,10 +4246,12 @@ class Game:
         )
         bw, bh = body.get_size()
         ww, wh = wing.get_size()
-        surface.blit(wing, (int(x - ww - bw * 0.15), int(y - wh * 0.3 + flap_y)))
-        surface.blit(pygame.transform.flip(wing, True, False),
-                     (int(x + bw * 0.15), int(y - wh * 0.3 + flap_y)))
-        surface.blit(body, (int(x - bw / 2), int(y - bh / 2)))
+        inset = round(enemy_motion.wing_overlap(wing_src) * scale)
+        bx = int(x) - bw // 2
+        wy = int(y) - wh // 2 + flap_y
+        surface.blit(wing, (bx - ww + inset, wy))
+        surface.blit(pygame.transform.flip(wing, True, False), (bx + bw - inset, wy))
+        surface.blit(body, (bx, int(y) - bh // 2))
 
 
 
@@ -4317,6 +4372,7 @@ class Game:
         back_story = False
         toast = ""
         toast_kind = "info"
+        report = None
         story_slot = None
         story_pane = "map"
         if getattr(self, "adventure", None) and getattr(self, "story", None):
@@ -4330,6 +4386,7 @@ class Game:
                                             flawless=not self.adventure.get("life_lost"))
                     toast = self.story.toast
                     toast_kind = self.story.toast_kind
+                    report = self.story.report
                 else:
                     # leaving a mission by choice: nothing gained, nothing lost, back to the hangar
                     story_pane = "hangar"
@@ -4364,6 +4421,7 @@ class Game:
                     self.story.pane = story_pane
                     self.story.toast = toast
                     self.story.toast_kind = toast_kind
+                self.story.report = report
         else:
             self.menu_screen = "main"
             self.menu_index = 0
@@ -4661,6 +4719,10 @@ class Game:
             self.hitstop = max(0.0, hs - self.dt)
             return
 
+        if self._entry_age is not None:
+            self._entry_age += self.dt
+            if self._entry_age >= 1.6:
+                self._entry_age = None
         update_play.tick_ships(self)
         
         # Attract mode: 30s demo or death → back to menu (no high score)
@@ -4810,34 +4872,42 @@ class Game:
         self._scanline_level_cached = level
         return self._scanline_surf
 
-    def draw(self):
-        # Dessin direct : quand la copie du canevas vers l'écran recouvrirait tout
-        # l'écran (chemin SCALED, sans bordures ni secousse, même taille et même
-        # format), on dessine tout de suite sur l'écran et on évite cette copie
-        # (~5 Mo par image). Même image, mêmes pixels.
+    def draw(self, before_present=None):
+        # Direct 1:1 draw on the screen or inside the cabinet's centre.
         shaking = bool(self.shake_amount > 0 and self.started
                        and (not self.game_over or self.hs_phase == "card"))
         direct = (not shaking) and self._direct_draw_ok()
         if direct:
             canvas = self.game_surface
             self._direct_restore = canvas
-            self.game_surface = self.screen
+            self.game_surface = self.screen.subsurface(self.view_rect) if self.bezel_active else self.screen
         try:
             shake_x, shake_y = self._draw_canvas()
         finally:
             if direct:
                 self.game_surface = canvas
                 self._direct_restore = None
-        # Present — GPU upscale when bound, else CPU scale
+        # With a software cap, spend any spare time *after* drawing. A heavy
+        # frame can then use the slack instead of missing its presentation.
+        if before_present is not None:
+            before_present()
         self._flip_frame(shake_x, shake_y, direct)
 
     def _direct_draw_ok(self):
         gpu = getattr(self, "_gpu", None)
         if gpu is None or not gpu.active or getattr(self, "_gpu_backend", "") != "scaled":
             return False
-        if not self._present_overwrites_screen(0, 0):
-            return False
         scr, gs = self.screen, self.game_surface
+        if self.bezel_active:
+            # SCALED ultrawide uses an unscaled, opaque centre. Keep the
+            # regular canvas for menus, scaled viewports and camera shake.
+            if (not self.started or self.paused or self.game_over or
+                    self._present_size != scr.get_size() or self.view_rect.size != gs.get_size() or
+                    not scr.get_rect().contains(self.view_rect) or gs.get_flags() & pygame.SRCALPHA or
+                    gs.get_colorkey() is not None or gs.get_alpha() not in (None, 255)):
+                return False
+        elif not self._present_overwrites_screen(0, 0):
+            return False
         if scr is gs or pygame.display.get_surface() is not scr:
             return False
         if scr.get_masks() != gs.get_masks() or scr.get_bitsize() != gs.get_bitsize():
@@ -4870,6 +4940,8 @@ class Game:
         
         # Title / Menu Screen
         if not self.started:
+            if self.menu_screen in ("main", "arcade", "extras", "ship_select", "options", "highscores"):
+                menu_art.backdrop(self)
             if menu_fx.active(self) and not self.quit_confirm:
                 menu_fx.draw_sliding(self, self._paint_menus)      # a new screen slides in (src/menu_fx.py)
             else:
@@ -4890,7 +4962,9 @@ class Game:
 
         draw_frame.draw_hotseat_overlays(self)
         
-        if not self._present_overwrites_screen(shake_x, shake_y):
+        # With bezels both side panels are opaque. _flip_frame clears just
+        # the moving viewport during a shake, so avoid a second full clear.
+        if not self.bezel_active and not self._present_overwrites_screen(shake_x, shake_y):
             self.screen.fill((0, 0, 0))
 
         # Pause overlay
@@ -4930,6 +5004,12 @@ class Game:
             self.fade_action = None
             self.FADE_SEC = 0.50
         self._pacer = FramePacer()
+        real = None
+
+        def pace_ready_frame():
+            nonlocal real
+            real = self._pacer.wait(cap)
+
         while self.running:
             cap = int(getattr(self, "fps_cap", getattr(self, "fps_target", 60)) or 60)
             panel = int(getattr(self, "panel_hz", 60) or 60)
@@ -4938,7 +5018,9 @@ class Game:
                 cap = min(cap, panel)
             # Limiteur exact (Clock.tick(n) attend un nombre entier de ms : 144 -> ~166 i/s).
             # clock.tick() sans limite sert seulement à tenir à jour le compteur d'images/s.
-            real = self._pacer.wait(cap)
+            pace_ready = cap == 60 and self.vsync_mode == "adaptive"
+            if not pace_ready:
+                real = self._pacer.wait(cap)
             ticked = self.clock.tick() / 1000.0
             self.dt = ticked if real is None else real
             # Safety clamp (spiral of death protection)
@@ -4947,7 +5029,7 @@ class Game:
             try:
                 self.handle_events()
                 self.update()
-                self.draw()
+                self.draw(pace_ready_frame if pace_ready else None)
             except Exception:
                 import traceback
                 tb = traceback.format_exc()

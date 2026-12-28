@@ -153,7 +153,7 @@ def _saucer_touch(boss, rect):
         if deco.alive and rect.colliderect(deco.get_hitbox()):
             return True
     for cell in boss.cells:
-        if cell.alive and rect.colliderect(cell.get_hitbox()):
+        if cell.alive and cell.intersects(rect):
             return True
     return bool(boss.boss.alive and not boss.boss.dying and rect.colliderect(boss.boss.get_hitbox()))
 
@@ -284,9 +284,10 @@ def _blast_saucer(game, boss, x, y):
             hit = True
             zone = deco.get_hitbox().inflate(max(16, deco.w // 3), max(12, deco.h // 3))
             for cell in boss.cells:
-                if cell.alive and not getattr(cell, "is_purple", False) and cell.get_hitbox().colliderect(zone):
+                if cell.supports_equipment(zone):
                     cell.alive = False
-            game.explosions.append(game._boom(deco.x, deco.y, kind="flame"))
+            effect = "electric" if getattr(deco, "generator", None) else "flame"
+            game.explosions.append(game._boom(deco.x, deco.y, kind=effect))
             game._add_score(ship, game._deco_points())
     for cell in boss.cells:
         if cell.alive and _near_rect(cell.get_hitbox(), x, y, r):

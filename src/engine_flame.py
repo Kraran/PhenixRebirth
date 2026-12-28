@@ -17,6 +17,7 @@ import os
 
 import numpy as np
 import pygame
+import flight_fx
 
 from errlog import log_exc
 from settings import asset_path
@@ -167,7 +168,13 @@ def film(kind, key):
 
 def prepare(kind, palette):
     """Make the film now (a few milliseconds): so that nothing is built in the middle of a mission."""
-    return film(kind, ramp_key(kind, palette)) is not None
+    key = ramp_key(kind, palette)
+    pics = film(kind, key)
+    if pics is None:
+        return False
+    for i, pic in enumerate(pics):
+        flight_fx.jet(pic, NOZZLES[kind]["half"], RAMPS[key][2][1], i / FRAMES)
+    return True
 
 
 def draw(surface, kind, palette, x, y, thrust, clock, engine=0, size=1.0, flicker=True, burst=0.0):
@@ -183,7 +190,8 @@ def draw(surface, kind, palette, x, y, thrust, clock, engine=0, size=1.0, flicke
     if not pics:
         return False
     thrust = min(1.0, float(thrust))
-    pic = pics[(int(clock * FRAMES / LOOP_SEC) + engine * (FRAMES // 3)) % FRAMES]
+    index = (int(clock * FRAMES / LOOP_SEC) + engine * (FRAMES // 3)) % FRAMES
+    pic = flight_fx.jet(pics[index], NOZZLES[kind]["half"], RAMPS[ramp_key(kind, palette)][2][1], index / FRAMES)
     # the jet flickers a little in length (it is longer when the ship pushes and shorter when it idles)
     wobble = 1.0
     if flicker:

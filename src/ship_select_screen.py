@@ -12,6 +12,10 @@ import pygame
 import loading
 
 import menu_ui
+import menu_art
+import engine_flame
+import flight_fx
+import fonts
 
 import hint_bar
 
@@ -122,6 +126,7 @@ def load_ship_previews(game):
         idle_t = _load(path) or idle_s
         game.preview_ships["shield_" + tint] = {
             "idle": idle_t,
+            **{"field_"+key: frames for key, frames in pack_fx.items()},
             "anim": [_comp(idle_t, fr) for fr in pack_fx["anim"]] or [idle_t],
             "on": [_comp(idle_t, fr) for fr in pack_fx["on"]],
             "off": [_comp(idle_t, fr) for fr in pack_fx["off"]],
@@ -183,7 +188,8 @@ def draw_ship_select(game, surface):
     else:
         heading = t("choose_ship")
     title = game._txt(game.medium_font, heading, menu_ui.TITLE)
-    surface.blit(title, (BASE_WIDTH // 2 - title.get_width() // 2, 72))
+    menu_art.rule(surface, 67, title.get_width())
+    surface.blit(title, title.get_rect(center=(BASE_WIDTH//2,67)))
     ids = ("phoenix", "shield")
     labels = (t("ship_phoenix"), t("ship_shield"))
     focus = int(getattr(game, "ship_select_index", 0)) % 2
@@ -199,11 +205,14 @@ def draw_ship_select(game, surface):
     anim_t = getattr(game, "ship_anim_t", 0.0)
     previews = getattr(game, "preview_ships", {})
     slots = (BASE_WIDTH // 2 - 220, BASE_WIDTH // 2 + 220)
-    cy = 292
+    cy = 303
     pad = 18
+    def owner(sid):
+        return 1 if both_lit and sid != chosen else slot
+
     def _pack_for(sid):
         pack = previews.get(sid) or {}
-        tint = game._tint_of(sid, slot)
+        tint = game._tint_of(sid, owner(sid))
         pack = previews.get(sid + "_" + tint) or pack
         return pack
     box_w = box_h = 1
@@ -215,6 +224,7 @@ def draw_ship_select(game, surface):
         box_h = max(box_h, mh)
     for i, sid in enumerate(ids):
         cx = slots[i]
+        tint = game._tint_of(sid, owner(sid))
         pack = _pack_for(sid)
         idle = pack.get("idle")
         frames = pack.get("anim") or []
@@ -243,11 +253,15 @@ def draw_ship_select(game, surface):
             box_w + pad * 2,
             box_h + pad * 2,
         )
-        if active:
-            col_box = (255, 240, 120) if locked else (255, 210, 90)
-            pygame.draw.rect(surface, col_box, box, 3 if locked else 2, border_radius=10)
-        else:
-            pygame.draw.rect(surface, (70, 70, 90), box, 2, border_radius=10)
+        rim = menu_ui.SEL_EDGE if active else menu_ui.PANEL_EDGE
+        card = pygame.Rect(cx-201, 111, 402, 493)
+        menu_ui.panel(surface, card, radius=18, edge=rim, edge_w=3 if active else 1)
+        menu_art.scope(surface, cx, cy, tint, active, anim_t)
+        for side in (-1, 1):
+            for j in range(3):
+                x = cx+side*(168-j*9)
+                pygame.draw.line(surface, rim, (x,130), (x-side*5,139), 3)
+        pygame.draw.line(surface, rim, (cx-167, 462), (cx+167,462))
         solo_slide = (
             i == focus
             and float(getattr(game, "shield_slide", 1.0)) < 0.999
@@ -277,11 +291,42 @@ def draw_ship_select(game, surface):
             travel = clip.h
             old_oy = int(sdir * tslide * travel)
             new_oy = int(-sdir * (1.0 - tslide) * travel)
-            surface.set_clip(clip)
-            surface.blit(other_spr, (cx - ow // 2, ry + old_oy))
+            previous_clip = surface.get_clip()
+            surface.set_clip(clip.clip(previous_clip))
+            surface.blit(other_spr, (cx - ow // 2, cy + bob - oh // 2 + old_oy))
             surface.blit(spr, (rx, ry + new_oy))
-            surface.set_clip(None)
+            surface.set_clip(previous_clip)
         else:
+            if active:
+                phase = getattr(game, "ship_cycle_phase", "idle")
+                if phase == "idle" or (phase == "special" and sid == "phoenix"):
+                    kind = "phenix" if phase == "special" else sid
+                    mounts = engine_flame.NOZZLES[kind]
+                    for nozzle, (nx,ny) in enumerate(zip(mounts["xs"], mounts["ys"])):
+                        engine_flame.draw(surface, kind, tint, cx+nx*scale, cy+bob+ny*scale,
+                                          .36, anim_t, engine=nozzle, size=scale*.88)
+                if phase != "idle":
+                    # Apply the same light pass as in flight, before scaling the portrait.
+                    canvas = pygame.Surface((max(136,img.get_width()),max(154,img.get_height())), pygame.SRCALPHA)
+                    origin = canvas.get_rect().center
+                    canvas.blit(img, img.get_rect(center=origin))
+                    if sid == "phoenix":
+                        step = 1.
+                        if phase == "to_special":
+                            step = min(1., game.ship_cycle_t / PREVIEW_MORPH_IN_SEC)
+                        elif phase == "to_idle":
+                            step = max(0., 1-game.ship_cycle_t / PREVIEW_MORPH_OUT_SEC)
+                        flight_fx.phoenix(canvas, origin, img, tint == "blue", step)
+                    else:
+                        # Use dome-only opacity during deployment, never the hull's alpha.
+                        stage = {"to_special":"on", "to_idle":"off"}.get(phase, "anim")
+                        raw = pack.get("field_"+stage)
+                        if raw:
+                            field = raw[int(game.ship_cycle_t*8)%len(raw) if stage == "anim"
+                                        else min(len(raw)-1,int(game.ship_cycle_t*10))]
+                            flight_fx.dome(canvas, origin, field, anim_t, 0, 0)
+                    spr = pygame.transform.smoothscale_by(canvas, scale)
+                    rx, ry = cx-spr.get_width()//2, cy+bob-spr.get_height()//2
             surface.blit(spr, (rx, ry))
         if locked and active:
             blink = int(anim_t * 6) % 2 == 0
@@ -290,14 +335,16 @@ def draw_ship_select(game, surface):
             col = (255, 230, 120)
         else:
             col = (90, 90, 105) if locked else (150, 150, 175)
-        name = game._txt(game.font, labels[i], col)
-        surface.blit(name, (cx - name.get_width() // 2, box.bottom + 10))
-        # color label omitted — slide animation carries the tint
+        name = game._txt(game.medium_font, labels[i], col)
+        surface.blit(name, name.get_rect(center=(cx,490)))
+        ability = game._txt(fonts.text(20), t("ability_"+sid), (199,225,247) if active else (147,173,196))
+        surface.blit(ability, ability.get_rect(center=(cx,528)))
+        menu_art.swatches(surface, cx, 570, game._available_tints(sid, owner(sid)), tint, active)
         if locked and hasattr(game, "sounds") and game.sounds.vo_is_busy() and active:
             pbar = game.sounds.vo_progress()
             bw, bh = 120, 6
             bx = cx - bw // 2
-            by = box.bottom + 48
+            by = card.bottom + 14
             pygame.draw.rect(surface, (40, 40, 50), pygame.Rect(bx, by, bw, bh), border_radius=3)
             pygame.draw.rect(surface, (255, 200, 80), pygame.Rect(bx, by, max(2, int(bw * pbar)), bh), border_radius=3)
     hint_bar.draw_for(game, surface)

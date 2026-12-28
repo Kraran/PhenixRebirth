@@ -19,7 +19,7 @@ OPTION_TABS = (
     ("game", ("control", "coop_p1", "coop_p2", "keybinds", "autofire", "rumble", "language")),
     ("gameplay", ("gp_style", "gp_modules", "gp_missiles", "gp_reactor", "gp_guardians")),   # the Adventure style (arcade_style.py)
     ("audio", ("sfx", "music", "audio_mix", "ingame_music")),
-    ("display", ("display", "bezel", "scanlines", "fps")),
+    ("display", ("display", "bezel", "bezel_motion", "scanlines", "fps")),
     ("advanced", ("gpu", "vsync", "hz", "reset_hs")),
 )
 

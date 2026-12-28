@@ -7,6 +7,7 @@ import math
 import os
 
 import pygame
+import enemy_motion
 
 from settings import asset_path
 from errlog import log_exc
@@ -47,20 +48,19 @@ def _bird_frames(prefix):
     return [_load(f"{prefix}_{n}") for n in names]
 
 
-def _gargoyle(prefix, wings_up):
+def _gargoyle(body, pose):
     """Body and both wings put together the way the game draws them."""
-    body = _load(prefix + "_body")
-    wing = _load(prefix + ("_wing_up" if wings_up else "_wing_down"))
+    wing, right, flap_y = pose
     bw, bh = body.get_size()
     ww, wh = wing.get_size()
-    flap_y = -5 if wings_up else 5
-    width = bw + 2 * (ww - 6)
+    overlap = enemy_motion.wing_overlap(wing)
+    width = bw + 2 * (ww - overlap)
     height = max(bh, wh) + 12
     surf = pygame.Surface((width, height), pygame.SRCALPHA)
     cy = height // 2
-    body_x = ww - 6
+    body_x = ww - overlap
     surf.blit(wing, (0, cy - wh // 2 + flap_y))
-    surf.blit(pygame.transform.flip(wing, True, False), (body_x + bw - 6, cy - wh // 2 + flap_y))
+    surf.blit(right, (body_x + bw - overlap, cy - wh // 2 + flap_y))
     surf.blit(body, (body_x, cy - bh // 2))
     return surf
 
@@ -82,10 +82,10 @@ def _frames(kind):
     family, prefix = _KINDS[kind]
     try:
         if family == "bird":
-            frames = _bird_frames(prefix)
+            frames = enemy_motion.birds(int(prefix[-1])) or _bird_frames(prefix)
             hit = {"family": family, "frames": frames, "still": frames[0]}
         elif family == "core":
-            frames = _core_frames(prefix)
+            frames = enemy_motion.core(_core_frames(prefix))
             hit = {"family": family, "frames": frames, "still": frames[0]}
         elif family == "guardian":
             import guardian
@@ -107,8 +107,13 @@ def _frames(kind):
                 frames = scramble_view.boss_frames(side)[0] or [_load("boss_core")]
             hit = {"family": "core", "frames": frames, "still": frames[0]}
         else:
-            down, up = _gargoyle(prefix, False), _gargoyle(prefix, True)
-            hit = {"family": family, "frames": [down, up], "still": down}
+            body = _load(prefix + "_body")
+            poses = enemy_motion.wings(int(prefix[-1]))
+            if not poses:
+                pair = [_load(prefix + "_wing_" + name) for name in ("up", "down")]
+                poses = [(f, pygame.transform.flip(f, True, False), dy) for f, dy in zip(pair, (-5, 5))]
+            frames = [_gargoyle(body, pose) for pose in poses]
+            hit = {"family": family, "frames": frames, "still": frames[-1]}
     except Exception:
         log_exc("bestiary_art._frames")
         blank = pygame.Surface((40, 40), pygame.SRCALPHA)
@@ -129,11 +134,15 @@ def animated(kind, t):
     if data["family"] == "bird" and len(frames) >= 4:
         flap = int(t * BIRD_FLAP_RATE) % 2
         glow = (t % BIRD_GLOW_PERIOD) < BIRD_GLOW_LEN
+        if len(frames) > 4:
+            return frames[enemy_motion.bird_index(t * BIRD_FLAP_RATE, glow)]
         return frames[flap + (2 if glow else 0)]
     if data["family"] == "garg" and len(frames) >= 2:
-        return frames[1] if math.sin(t * GARG_FLAP_SPEED) > 0 else frames[0]
+        if len(frames) > 2:
+            return frames[enemy_motion.wing_index(t * GARG_FLAP_SPEED)]
+        return frames[0] if math.sin(t * GARG_FLAP_SPEED) > 0 else frames[1]
     if data["family"] == "core" and frames:
-        return frames[int(t * data.get("fps", CORE_FPS)) % len(frames)]
+        return frames[int(t * data.get("fps", CORE_FPS) * len(frames) / 4) % len(frames)]
     return data["still"]
 
 

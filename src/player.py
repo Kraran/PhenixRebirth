@@ -8,6 +8,8 @@ they never leak to the next life or the other hot-seat player.
 Shield hulls show edge sparks but never slow or die on the wall.
 """
 import pygame
+import combat_fx
+import flight_fx
 import os
 import math
 import random
@@ -89,6 +91,8 @@ def recolor_phenix_frames(frames, tint):
 
 
 class Player:
+    BANK_DEGREES = 19.0
+
     def __init__(self, x, y, ship_id="phoenix", tint="argent"):
         self.x = float(x)
         self.y = float(y)
@@ -212,14 +216,17 @@ class Player:
         # Apply hull last so engine count / shield frames are not overwritten
         # by the defaults above (coop / hot-seat construct with ship_id).
         self.shield_flash = 0
+        self.shield_bearing = -math.pi / 2
         self.shield_punch = 0.0
         self.set_ship(ship_id or "phoenix", tint=tint)
 
     def set_ship(self, ship_id, tint="argent"):
         """Load hull PNG. Phoenix: argent/blue/gold. Shield: red/green/violet."""
+        self.bank_angle = self._bank_rate = 0.0
         self.guardian_burn = None
         sid = "shield" if ship_id == "shield" else "phoenix"
         self.ship_id = sid
+        self.bank_model = sid
         if sid == "shield":
             tint = tint if tint in SHIP_SHIELD_PATHS else "red"
             self.shield_tint = tint
@@ -471,6 +478,7 @@ class Player:
         if self.is_phenix and not self.uses_shield:
             speed_mult *= self.PHENIX_SPEED_MULT
             
+        old_x = self.x
         self.x += dx * self.speed * speed_mult * dt
         self.climbing = False
         if self.vertical_range is not None and dy != 0.0:
@@ -543,7 +551,7 @@ class Player:
         self.engine_intensity += (target - self.engine_intensity) * min(1.0, 8.0 * dt)
         if self.uses_shield and self.is_phenix:
             self.engine_intensity = 0.0
-        self.boost_engines(dt, self.climbing)
+        self.boost_engines(dt, self.climbing, dx if self.x != old_x else 0.)
         
         # Update shots
         for shot in self.shots[:]:
@@ -692,6 +700,7 @@ class Player:
             self.slowdown_timer = max(0.0, self.slowdown_timer - dt)
         if self.is_phenix and not self.uses_shield:
             mult *= self.PHENIX_SPEED_MULT
+        old_y = self.y
         forward = self.scramble.fly(self, dt, dx, dy, self.speed * mult)
         self.rect.center = (int(self.x), int(self.y))
         self.moving = dx != 0.0 or dy != 0.0
@@ -700,7 +709,8 @@ class Player:
         self.engine_intensity += (target - self.engine_intensity) * min(1.0, 8.0 * dt)
         if self.uses_shield and self.is_phenix:
             self.engine_intensity = 0.0
-        self.boost_engines(dt, forward)
+        # In the Raid the nose points right, so lateral movement is vertical.
+        self.boost_engines(dt, forward, dy if self.y != old_y else 0.)
         want = bool(allow_shoot and fire and not self.dying)
         self.ast_fire = want and (getattr(self, "autofire", True) or not self._ast_held)
         self._ast_held = bool(fire)
@@ -728,6 +738,17 @@ class Player:
         saved = (self.x, self.y, self.asteroid_mode)
         self.x, self.y, self.asteroid_mode = size[0] / 2.0, size[1] / 2.0, False
         try:
+            if self.lander is not None and not self.dying:
+                # The struts turn with the hull and end at its two collision points.
+                import lander
+                for foot in lander.FEET:
+                    dx, dy = lander.HULL[foot]
+                    x, y = int(self.x + dx), int(self.y + dy)
+                    joint = (self.x + dx * 0.62, self.y + 21)
+                    pygame.draw.line(canvas, (24, 35, 57), joint, (x, y), 5)
+                    pygame.draw.line(canvas, (182, 208, 236), joint, (x, y), 2)
+                    pygame.draw.rect(canvas, (49, 66, 94), (x - 5, y - 3, 11, 4))
+                    pygame.draw.line(canvas, (255, 193, 66), (x - 4, y - 3), (x + 4, y - 3))
             self.draw(canvas)
         finally:
             self.x, self.y, self.asteroid_mode = saved
@@ -1113,9 +1134,25 @@ class Player:
             self._white_image = white
         return self._white_image
 
-    def boost_engines(self, dt, on):
+    def boost_engines(self, dt, on, lateral=0.):
         """Flight up to the next stage: the jets grow to twice their length (`on`), and come back when it is over."""
         self.engine_burst = max(0.0, min(1.0, self.engine_burst + (5.0 * dt if on else -3.0 * dt)))
+        # Exact critically damped spring about the nose-tail axis. Keep the angular
+        # velocity through reversals and level out during automatic climbs.
+        target = self.BANK_DEGREES * max(-1., min(1., lateral))
+        delta = self.bank_angle - target
+        omega = 20.
+        decay = math.exp(-omega * dt)
+        drift = (self._bank_rate + omega * delta) * dt
+        self.bank_angle = target + (delta + drift) * decay
+        self._bank_rate = (self._bank_rate - omega * drift) * decay
+        if abs(self.bank_angle-target) < .035 and abs(self._bank_rate) < 1.:
+            self.bank_angle, self._bank_rate = target, 0.
+
+    @property
+    def roll(self):
+        # Half-degree bins share projected sprites across pilots and frames.
+        return 0. if self.dying else round(self.bank_angle*2)*.5
 
     def _prepare_engines(self):
         """Have the pictures of the jets of this hull (and of the Phenix, for the Phoenix) ready: nothing is made mid-mission."""
@@ -1155,9 +1192,13 @@ class Player:
                 return                                           # engines off: no jets at all
             if kind == "phenix":
                 thrust = max(thrust, 0.85)                       # the Phenix always burns hard
+        # Match the sprite's pixel origin even at fractional flight speeds.
+        cx, cy = int(self.x), int(self.y)
         for i, (nx, ny) in enumerate(nozzles):
-            engine_flame.draw(surface, kind, self.palette, self.x + nx * grow, self.y + ny * grow, thrust,
-                              self.engine_time, engine=i, size=size * grow, burst=self.engine_burst if thrust_given is None else 0.0)
+            tx, ty, scale = flight_fx.nozzle(self.bank_model, self.roll, nx, ny)
+            engine_flame.draw(surface, kind, self.palette, cx + tx * grow, cy + ty * grow, thrust,
+                              self.engine_time, engine=i, size=size * grow * scale,
+                              burst=self.engine_burst if thrust_given is None else 0.0)
 
     def _draw_edge_lightning(self, surface):
         if self.edge_flash < 0.05 and not (self.dying and self.edge_death):
@@ -1247,7 +1288,17 @@ class Player:
         
         punch = 3 if float(getattr(self, "shield_punch", 0.0) or 0.0) > 0 else 0
         flash = int(getattr(self, "shield_flash", 0) or 0) > 0
-        self._draw_engines(surface)                              # the jets come out from behind the hull
+        if self.lander is None:
+            self._draw_engines(surface)
+        elif self.lander.phase == "flying":
+            # Keep the exhaust above the landing deck on final approach.
+            clip = surface.get_clip()
+            floor = int(self.y + self.lander.terrain.ground(self.lander.x) - self.lander.y)
+            try:
+                surface.set_clip(clip.clip((0, 0, surface.get_width(), max(0, floor))))
+                self._draw_engines(surface)
+            finally:
+                surface.set_clip(clip)
 
         def _blit_ship_layer(img, extra=0, do_flash=False):
             if img is None:
@@ -1257,13 +1308,14 @@ class Player:
                 spr = pygame.transform.smoothscale(img, (iw + extra * 2, ih + extra * 2))
             else:
                 spr = img
-            pos = (int(self.x - spr.get_width() // 2), int(self.y - spr.get_height() // 2))
+            pos = spr.get_rect(center=center).topleft
             surface.blit(spr, pos)
             if do_flash:
                 glow = spr.copy()
                 glow.fill((255, 255, 255, 210), special_flags=pygame.BLEND_RGBA_MULT)
                 surface.blit(glow, pos, special_flags=pygame.BLEND_ADD)
 
+        center = (int(self.x), int(self.y))
         morph_frames = getattr(self, "morph_frames", None) or []
         morph_dir = getattr(self, "morph_dir", 0)
         if morph_dir != 0 and morph_frames:
@@ -1276,55 +1328,37 @@ class Player:
             idx = int(prog * n) if morph_dir > 0 else n - 1 - (k - len(lead))
             idx = max(0, min(n - 1, idx))
             img = lead[k] if lead and k < len(lead) else morph_frames[idx]
-            extra = punch if self.uses_shield else 0
-            if self.uses_shield:
-                _blit_ship_layer(self.image, extra, flash)
-            _blit_ship_layer(img, extra, flash and self.uses_shield)
+            step = idx / max(1, n-1)
         elif self.is_phenix and getattr(self, "phenix_frames", None):
             n = len(self.phenix_frames)
             idx = int(self.phenix_anim_time * self.PHENIX_ANIM_FPS) % n
             img = self.phenix_frames[idx]
-            extra = punch if self.uses_shield else 0
-            if self.uses_shield:
-                _blit_ship_layer(self.image, extra, flash)
-            _blit_ship_layer(img, extra, flash and self.uses_shield)
+            step = 1.0
         else:
-            draw_x = int(self.x - self.width // 2)
-            draw_y = int(self.y - self.height // 2)
-            surface.blit(self.image, (draw_x, draw_y))
+            img = None
+
+        if img is not None and self.uses_shield:
+            _blit_ship_layer(flight_fx.rolled(self.image, self.bank_model, self.roll), punch, flash)
+            _blit_ship_layer(img, punch, flash)
+            flight_fx.dome(surface, center, img, self.engine_time, self.shield_punch, self.shield_bearing)
+        elif img is not None:
+            img = flight_fx.rolled(img, self.bank_model, self.roll)
+            _blit_ship_layer(img)
+            flight_fx.phoenix(surface, center, img, self.palette == "blue", step)
+        else:
+            _blit_ship_layer(flight_fx.rolled(self.image, self.bank_model, self.roll))
 
         self._draw_edge_lightning(surface)
         self.shield_flash = 0
-        
+
         for shot in self.shots:
             bx, by = int(shot["x"]), int(shot["y"])
             if shot.get("flame"):
                 pal = getattr(self, "palette", "argent")
-                # outer, mid, inner, core, tip
-                layers = {
-                    "blue": (
-                        (20, 50, 160), (40, 110, 255), (90, 190, 255),
-                        (180, 230, 255), (230, 245, 255),
-                    ),
-                    "gold": (
-                        (160, 70, 10), (255, 160, 30), (255, 210, 70),
-                        (255, 240, 160), (255, 250, 210),
-                    ),
-                }.get(pal, (
-                    (180, 40, 10), (255, 100, 20), (255, 180, 50),
-                    (255, 240, 160), (255, 220, 120),
-                ))
-                pygame.draw.rect(surface, layers[0], (bx - 5, by, 10, 15))
-                pygame.draw.rect(surface, layers[1], (bx - 4, by, 8, 14))
-                pygame.draw.rect(surface, layers[2], (bx - 2, by, 4, 13))
-                pygame.draw.rect(surface, layers[3], (bx - 1, by, 2, 10))
-                pygame.draw.circle(surface, layers[4], (bx, by), 3)
+                tip = {"blue": (55, 145, 255), "gold": (255, 190, 45)}.get(pal, (255, 102, 24))
+                combat_fx.lance(surface, bx, by, tip, flame=True)
             elif shot.get("module") and getattr(self, "gun_colours", None):
-                tip, mid = self.gun_colours            # a module's shot: the light of the modules of this hull
-                pygame.draw.rect(surface, tip, (bx - 3, by, 6, 5))
-                pygame.draw.rect(surface, mid, (bx - 3, by + 5, 6, 5))
-                pygame.draw.rect(surface, (255, 255, 255), (bx - 2, by + 10, 4, 6))
-                pygame.draw.rect(surface, (255, 255, 255), (bx - 1, by, 2, 16))
+                combat_fx.lance(surface, bx, by, self.gun_colours[0])
             else:
                 pal = getattr(self, "palette", "argent")
                 tip = {
@@ -1335,16 +1369,7 @@ class Player:
                     "violet": (210, 130, 255),
                     "argent": (210, 220, 235),
                 }.get(pal, (180, 220, 255))
-                # Tip (top, leading edge) = hull tint → white at the tail
-                mid = (
-                    min(255, (tip[0] + 255) // 2),
-                    min(255, (tip[1] + 255) // 2),
-                    min(255, (tip[2] + 255) // 2),
-                )
-                pygame.draw.rect(surface, tip, (bx - 3, by, 6, 5))
-                pygame.draw.rect(surface, mid, (bx - 3, by + 5, 6, 5))
-                pygame.draw.rect(surface, (255, 255, 255), (bx - 3, by + 10, 6, 6))
-                pygame.draw.rect(surface, (255, 255, 255), (bx - 1, by, 2, 16))
+                combat_fx.lance(surface, bx, by, tip)
 
     def get_bullet_rects(self):
         """List of (index, rect) for active shots."""

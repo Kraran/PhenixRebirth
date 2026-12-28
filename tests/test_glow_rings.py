@@ -51,6 +51,27 @@ def test_a_light_off_the_screen_draws_nothing_and_a_cut_one_is_kept_as_cut(run):
     assert len(asteroids._glows) == 1 and np.array_equal(pygame.surfarray.array3d(s), pygame.surfarray.array3d(again))
 
 
+def test_fireball_matches_separate_lights_across_clips_and_cache_hits(run):
+    rng = random.Random(329)
+    for i, pos in enumerate(((640,360), (105,210), (305.2,103.3), (-80,80), (1240,719), (0,0))):
+        a = pygame.Surface((1280,720))
+        a.fill((41,66,103))
+        b = a.copy()
+        if i % 2:
+            a.set_clip((42,55,1160,610))
+            b.set_clip(a.get_clip())
+        for size in (177, 402, 799, 849, 1207):
+            lights = [((255,70,20),size), ((255,150,50),size*.69), ((255,230,150),size*.32)]
+            for group in (lights, lights[:1], lights):
+                for color, diameter in group:
+                    _drawn(a, color, pos, diameter)
+                asteroids.add_fireball(b, pos, group)
+                assert pygame.image.tobytes(a, "RGB") == pygame.image.tobytes(b, "RGB")
+            tint = (rng.randrange(80),)*3
+            a.fill(tint)
+            b.fill(tint)
+
+
 def test_the_ring_map_is_made_at_start_up(run):
     rings, radius = asteroids._ring_map(1)
     assert rings is not None and radius >= 640           # (game_init: no 0.1 s pause at the first blast)

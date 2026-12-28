@@ -4,8 +4,11 @@ assets/items/<id>.png is the falling sprite: FRAMES cells side by side, one loop
 assets/items/<id>_icon.png is the bigger picture the hangar shop shows. The rules (what falls, when, what it does)
 are in story_items.py.
 """
+import math
 import random
+from functools import lru_cache
 
+import numpy as np
 import pygame
 
 from errlog import log_exc
@@ -21,13 +24,33 @@ START_Y = -30.0
 _frames = {}
 _icons = {}
 
+# A pickup keeps its colour in flight, in the hangar and on the HUD.
+ENERGY = {
+    "genesis": (255, 75, 120),
+    "hyperion": (45, 255, 160),
+    "singularity": (38, 182, 255),
+    "tesla": (255, 201, 42),
+    "reactor": (196, 90, 255),
+}
+
 
 def _load(name):
     try:
-        return pygame.image.load(asset_path("items", name)).convert_alpha()
+        pic = pygame.image.load(asset_path("items", name)).convert_alpha()
     except Exception:
         log_exc("loot._load")
         return None
+    # Shade each strip once. Keep the dark core, polished metal and white-hot highlights.
+    energy = ENERGY.get(name.removesuffix(".png").removesuffix("_icon"))
+    if energy:
+        rgb = pygame.surfarray.array3d(pic).astype(np.float32)
+        value = rgb.max(axis=2, keepdims=True)
+        chroma = np.clip((value - rgb.min(axis=2, keepdims=True) - 12) / 55, 0, 1)
+        steel = rgb * (0.95, 1.08, 1.27)
+        plasma = value * np.array(energy) / 225 + np.maximum(0, value - 220) * 1.8
+        lit = steel + chroma * (plasma - steel)
+        pygame.surfarray.pixels3d(pic)[:] = np.clip(lit, 0, 255)
+    return pic
 
 
 def _picture(item):
@@ -80,6 +103,21 @@ def shop_frame(item, t, height=34, width=40):
     return _shop_cells[key]
 
 
+@lru_cache(maxsize=240)
+def _collector_ring(color, radius, phase):
+    """One quarter turn loops seamlessly because the four arcs are identical."""
+    half = radius + 4
+    ring = pygame.Surface((half * 4, half * 4), pygame.SRCALPHA)
+    for i in range(4):
+        start = (phase / 48 + i) * math.pi / 2
+        points = [(round(2 * (half + radius * math.cos(start + j * 0.06))),
+                   round(2 * (half - radius * math.sin(start + j * 0.06)))) for j in range(13)]
+        pygame.draw.lines(ring, color + (60,), False, points, 8)
+        pygame.draw.lines(ring, color, False, points, 3)
+        pygame.draw.circle(ring, (237, 250, 255), points[0], 3)
+    return pygame.transform.smoothscale(ring, (half * 2, half * 2))
+
+
 class FallingItem:
     """One item falling from the top of the screen to the bottom, in a straight line."""
 
@@ -118,5 +156,11 @@ class FallingItem:
         if not self.cells:
             pygame.draw.circle(surface, (120, 200, 255), (int(self.x), int(self.y)), 16, 3)
             return
+        # Broken arcs are reserved for collectibles, distinct from shots and the dome.
+        color = ENERGY.get(_picture(self.item), (120, 200, 255))
+        centre = round(self.x), round(self.y)
+        radius = max(self.w, self.h) // 2 + 5
+        ring = _collector_ring(color, radius, int(self.t * 42) % 48)
+        surface.blit(ring, ring.get_rect(center=centre))
         img = self.cells[int(self.t * ANIM_FPS) % len(self.cells)]
         surface.blit(img, (int(self.x - self.w / 2), int(self.y - self.h / 2)))

@@ -120,11 +120,23 @@ def _play(game, clip):
                 return True
         return not game.running
 
-    def _blit(frame):
+    import launch_art
+    import i18n
+    skip = i18n.t("hint_skip")
+
+    def _compose(frame):
         gs = game.game_surface
         gs.fill((0, 0, 0))
         if frame is not None:
             gs.blit(frame, (ox, oy))
+            elapsed = time.perf_counter() - t0
+            progress = min(1., elapsed / clip.duration) if clip.duration else 0.
+            launch_art.cinema(gs, progress, skip if elapsed < 4 else None)
+        else:
+            launch_art.wings(gs, BASE_WIDTH // 2, BASE_HEIGHT // 2, launch_art.GOLD)
+
+    def _blit(frame):
+        _compose(frame)
         game._flip_frame(0, 0)
 
     def _fade_to_black(frame, seconds):
@@ -140,9 +152,7 @@ def _play(game, clip):
                     return
             k = min(1.0, (time.perf_counter() - t0b) / seconds)
             gs = game.game_surface
-            gs.fill((0, 0, 0))
-            if frame is not None:
-                gs.blit(frame, (ox, oy))
+            _compose(frame)
             black.set_alpha(int(255 * k))
             gs.blit(black, (0, 0))
             game._flip_frame(0, 0)

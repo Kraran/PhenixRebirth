@@ -138,6 +138,11 @@ def menu_adjust(game, direction):
         if game.bezel_active:
             game._ensure_bezel_cache()
         game._update_caption()
+    elif key == "bezel_motion":
+        if game._option_greyed(key):
+            return
+        game.bezel_motion = not game.bezel_motion
+        game.save_settings()
     elif key == "fps":
         game.show_fps = not game.show_fps
         game.save_settings()

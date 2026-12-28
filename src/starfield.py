@@ -3,10 +3,15 @@ Scrolling multi-layer starfield with parallax, planets, and nebulae.
 
 Stars are procedural; planets use solar-system inspired art; nebulae use
 Hubble-inspired assets. Usually one planet or one nebula; rarely both may share the screen.
-A cyan comet (30-frame loop) crosses at most once per 5-stage cycle on bands 1–4,
+A boreal or icy comet crosses at most once per 5-stage cycle on bands 1–4,
 and very rarely on pre-game menus. It is never spawned on the boss stage.
 """
+import io
+from concurrent.futures import ThreadPoolExecutor
+import zipfile
+import zlib
 import pygame
+import sky_light
 import random
 import os
 import math
@@ -84,13 +89,34 @@ def _free_step(o, dt, dx, dy, parallax):
         o.alive = False
 
 
-# Rocks drawn as a short film instead of a still picture: the file of the still (it keeps the draw of the
-# planets as it was) -> the strip of FRAMES cells made by tools/make_planet_strip.py, the seconds one turn
-# lasts (the video is 6 s: this is far slower on purpose), and how much bigger the cell is than the still,
-# so that the rock itself keeps the size it had (the cell also holds the whole path of the moon).
+# The full orbit needs extra space around the rock. See tools/pack_dinkinesh.py.
 ANIMATED = {
-    "asteroid_dinkinesh.png": {"strip": "asteroid_dinkinesh_anim.png", "frames": 144, "period": 48.0, "size": 1.64},
+    "asteroid_pallas.png": {"archive": "asteroid_pallas_anim.zip", "cell": (192, 192),
+                            "frames": 720, "period": 24.0, "size": 410 / 284},
+    "asteroid_dinkinesh.png": {"archive": "asteroid_dinkinesh_anim.zip", "cell": (168, 120),
+                               "frames": 1440, "period": 48.0, "size": 1.64},
 }
+
+
+class Orbit:
+    """One compressed copy shared by all rocks, with no disk access during flight."""
+
+    def __init__(self, info, directory=PLANET_DIR):
+        self.size = info["cell"]
+        with open(os.path.join(directory, info["archive"]), "rb") as f:
+            self.archive = zipfile.ZipFile(io.BytesIO(f.read()))
+        self.frames = self.archive.infolist()
+        if len(self.frames) != info["frames"] or any(
+                item.file_size != math.prod(self.size)*4 or item.filename != f"{i:04d}.rgba"
+                for i, item in enumerate(self.frames)):
+            raise ValueError("Invalid animation")
+
+    def __len__(self):
+        return len(self.frames)
+
+    def __getitem__(self, index):
+        data = self.archive.read(self.frames[index])
+        return pygame.image.frombytes(data, self.size, "RGBA")
 
 
 class Star:
@@ -115,18 +141,18 @@ class Star:
             self.speed = random.uniform(45, 75)
             self.parallax = 0.09
             self.color = random.choice([
-                (80, 120, 220), (100, 140, 255), (70, 100, 200), (120, 160, 255)
+                (80, 120, 220), (210, 165, 130), (70, 100, 200), (120, 160, 255)
             ])
         else:
             self.size = random.choice([2, 2, 3])
             self.speed = random.uniform(90, 140)
             self.parallax = 0.16
             self.color = random.choice([
-                (160, 190, 255), (200, 220, 255), (140, 180, 255), (180, 210, 255)
+                (160, 190, 255), (200, 220, 255), (140, 180, 255), (255, 206, 155)
             ])
         self.fpar = FREE_PARALLAX["star%d" % layer]
         self.stamp = Star._stamp(self.size, self.color)
-        self.ox = 0 if self.size <= 1 else self.size
+        self.ox = self.stamp.get_width() // 2
         self.oy = self.ox
         self.reset(random_y=True)
 
@@ -173,13 +199,7 @@ class Star:
                     log_exc("starfield._stamp")
                 s.fill(color)
             else:
-                d = size * 2 + 1
-                s = pygame.Surface((d, d), pygame.SRCALPHA)
-                pygame.draw.circle(s, color, (size, size), size)
-                try:
-                    s = s.convert_alpha()
-                except Exception:
-                    log_exc("starfield._stamp")
+                s = sky_light.flare(size, color)
         except Exception:
             s = pygame.Surface((max(1, size * 2 + 1), max(1, size * 2 + 1)))
             s.fill(color)
@@ -214,13 +234,10 @@ class Planet:
         info = ANIMATED.get(filename)
         if info is None:
             return None
-        key = "film:" + info["strip"]                       # the cut cells; the strip itself keeps its own name
+        key = "film:" + info["archive"]
         if key not in cls._cache:
             try:
-                strip = cls._load_image(info["strip"])
-                n = info["frames"]
-                cw = strip.get_width() // n
-                cls._cache[key] = [strip.subsurface((i * cw, 0, cw, strip.get_height())) for i in range(n)]
+                cls._cache[key] = Orbit(info)
             except Exception:
                 log_exc("starfield.Planet._load_film")
                 cls._cache[key] = None
@@ -243,12 +260,21 @@ class Planet:
         self.film = self._load_film(filename)
         self.film_info = ANIMATED.get(filename)
         if self.film:
-            base = self.film[0]
+            try:
+                base = self.film[0]
+            except (OSError, zipfile.BadZipFile, ValueError, zlib.error):
+                log_exc("starfield.Planet.first_frame")
+                self.film = None
+        if self.film:
             target_h = target_h * self.film_info["size"]
         scale = target_h / max(1, base.get_height())
         w = max(1, int(base.get_width() * scale))
         h = max(1, int(base.get_height() * scale))
-        self.image = pygame.transform.smoothscale(base, (w, h))
+        if filename.startswith("asteroid"):
+            self.image = pygame.transform.smoothscale(base, (w, h))
+        else:
+            span = target_h + 34 if "rings" not in filename and "saturn" not in filename else target_h + 100
+            self.image = sky_light.world(base, filename[:-4], span)
         self.flipped = random.random() < 0.35
         if self.flipped:
             self.image = pygame.transform.flip(self.image, True, False)
@@ -260,7 +286,8 @@ class Planet:
         self.speed = random.uniform(14, 28)
         self.alive = True
         self.t = 0.0
-        self.frames_drawn = {0: self.image}                # film cells already scaled to this size
+        self._last_cell = 0
+        self._last_image = self.image
         self.first_cell = int(self.x) % len(self.film) if self.film else 0   # two rocks do not turn in step
         self.vx = self.vy = 0.0
         self.seen = False
@@ -268,18 +295,22 @@ class Planet:
             self.x, self.y, self.vx, self.vy = _free_entry(self.w, self.h, (6.0, 14.0))
 
     def _cell(self):
-        """The picture to draw now: for a rock with a film, the cell of the moment (scaled once, then kept)."""
+        """Only scale on a frame change. A full loop would otherwise retain 1,440 surfaces."""
         if not self.film:
             return self.image
         n = len(self.film)
-        i = (self.first_cell + int(self.t / self.film_info["period"] * n)) % n
-        img = self.frames_drawn.get(i)
-        if img is None:
-            img = pygame.transform.smoothscale(self.film[i], (self.w, self.h))
+        i = (self.first_cell + int(self.t * n / self.film_info["period"] + 1e-8)) % n
+        if i != self._last_cell:
+            try:
+                img = pygame.transform.smoothscale(self.film[i], (self.w, self.h))
+            except (OSError, zipfile.BadZipFile, ValueError, zlib.error):
+                log_exc("starfield.Planet.frame")
+                self.film = None
+                return self.image
             if self.flipped:
                 img = pygame.transform.flip(img, True, False)
-            self.frames_drawn[i] = img
-        return img
+            self._last_cell, self._last_image = i, img
+        return self._last_image
 
     def update(self, dt, player_dx=0.0):
         self.t += dt
@@ -340,14 +371,118 @@ class Galaxy:
         _free_step(self, dt, dx, dy, FREE_PARALLAX["galaxy"])
 
     def draw(self, surface):
-        pygame.draw.circle(
-            surface, self.color,
-            (int(self.x), int(self.y)), self.radius,
-        )
-        pygame.draw.circle(
-            surface, (min(255, self.color[0] + 40), min(255, self.color[1] + 40), min(255, self.color[2] + 50)),
-            (int(self.x), int(self.y)), max(1, self.radius // 2),
-        )
+        glow = sky_light.flare(3, self.color, self.radius - 3)
+        surface.blit(glow, glow.get_rect(center=(int(self.x), int(self.y))))
+
+
+class BlackHole:
+    """A moving lens. Only background stars are deflected, never gameplay objects."""
+
+    NAMES = ("amber", "azure", "eclipse")
+    WEIGHTS = (45, 30, 25)
+    # Shadow radii in the original 720-wide ray-traced renders.
+    RADII = (81, 66, 76)
+    _films = {}
+    _decoder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="disc")
+    _glints = {}
+
+    @classmethod
+    def glint(cls, color, strength):
+        level = round(strength * 16)
+        key = (color[:3], level)
+        if key not in cls._glints:
+            stamp = pygame.Surface((3, 3))
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    gain = (1, .24, .08)[abs(dx) + abs(dy)] * level / 16
+                    stamp.set_at((dx+1, dy+1), tuple(int(c*gain) for c in color[:3]))
+            cls._glints[key] = stamp
+        return cls._glints[key]
+
+    @classmethod
+    def film(cls, name):
+        if name not in cls._films:
+            try:
+                cls._films[name] = Orbit({"archive": f"blackhole_{name}.zip",
+                                          "cell": (576, 352), "frames": 180}, NEBULA_DIR)
+            except (OSError, ValueError, zipfile.BadZipFile):
+                log_exc("starfield.BlackHole." + name)
+                cls._films[name] = None
+        return cls._films[name]
+
+    def __init__(self):
+        self.name = random.choices(self.NAMES, weights=self.WEIGHTS)[0]
+        self.movie = self.film(self.name)
+        self.scale = random.uniform(.92, 1.18)
+        self.angle = random.uniform(-7, 7)
+        self.rate = random.uniform(.92, 1.08)
+        self.phase = random.randrange(180)
+        self.zoom = 624 / 576 * self.scale
+        self.radius = self.RADII[self.NAMES.index(self.name)] * .8 * self.zoom
+        self.last = -1
+        self.pending = None
+
+    def _render(self, index):
+        return pygame.transform.rotozoom(self.movie[index], self.angle, self.zoom)
+
+    def frame(self, elapsed):
+        index = (self.phase + int(elapsed * 30 * self.rate + 1e-8)) % len(self.movie)
+        if index != self.last:
+            if self.pending is not None and index == (self.last + 1) % len(self.movie):
+                image = self.pending.result()
+            else:
+                image = self._render(index)
+            self.image = image.convert_alpha()
+            self.last = index
+            self.pending = None
+        return self.image
+
+    def prefetch(self):
+        if self.pending is None:
+            self.pending = self._decoder.submit(self._render, (self.last + 1) % len(self.movie))
+
+    def star_blitter(self, surface, cx, cy):
+        # Thin-lens displacement with a smooth cutoff at four shadow radii.
+        blit = surface.blit
+        radius = self.radius
+        limit = (4 * radius)**2
+        einstein = 1.32 * radius
+
+        def draw(pic, pos):
+            ox, oy = pic.get_width() // 2, pic.get_height() // 2
+            dx, dy = pos[0] + ox - cx, pos[1] + oy - cy
+            d2 = dx*dx + dy*dy
+            if d2 >= limit:
+                blit(pic, pos)
+                return
+            d = math.sqrt(d2)
+            nx, ny = (dx/d, dy/d) if d else (1., 0.)
+            u = min(1., (4 - d/radius) / 2)
+            shift = .5 * (math.sqrt(d2 + 4*einstein**2) - d)
+            dist = d + shift * u*u*(3 - 2*u)
+            x, y = cx + nx*dist, cy + ny*dist
+            blit(pic, (round(x)-ox, round(y)-oy))
+            if d < radius:
+                # Tangential stretches and a fainter image on the opposite side.
+                length = (1 - d/radius)**2 * min(32, radius*.46)
+                color = pic.get_at((ox, oy))
+                for side in (-1, 1):
+                    r = dist if side == 1 else -shift
+                    if abs(r) < radius * 1.04:
+                        continue
+                    steps = int(length)
+                    for j in range(-steps, steps+1):
+                        if j == 0 and side == 1:
+                            continue
+                        a = j / abs(r)
+                        ca, sa = math.cos(a), math.sin(a)
+                        px = round(cx + r*(nx*ca - ny*sa))
+                        py = round(cy + r*(ny*ca + nx*sa))
+                        strength = (1 - abs(j)/(length+1)) * min(1., length)
+                        if side < 0:
+                            strength *= .65 * min(1., (shift/radius - 1.04)*8)
+                        blit(self.glint(color, strength), (px-1, py-1), special_flags=pygame.BLEND_ADD)
+        return draw
 
 
 class Nebula:
@@ -369,7 +504,8 @@ class Nebula:
             if img is None:
                 path = os.path.join(NEBULA_DIR, filename)
                 img = pygame.image.load(path).convert_alpha()
-            scale = random.uniform(0.75, 1.05) if "pleiades" in filename else random.uniform(0.55, 0.85)
+                sky_light.cloud_light(img)
+            scale = random.uniform(0.75, 1.05) if "pleiades" in filename else random.uniform(0.92, 1.18)
             w = max(1, int(img.get_width() * scale))
             h = max(1, int(img.get_height() * scale))
             img = pygame.transform.smoothscale(img, (w, h))
@@ -380,9 +516,19 @@ class Nebula:
         if not filename:
             pool = [n for n in NEBULA_FILES if not (self.adventure and n in ADVENTURE_EXCLUDED_NEBULAE)]
             filename = random.choice(pool if self.adventure else NEBULA_FILES)
-        self.image = self._load_image(filename)
+        self.hole = BlackHole() if filename == "galaxy_blackhole.png" else None
+        if self.hole and not self.hole.movie:
+            self.hole = None
+        if self.hole:
+            try:
+                self.image = self.hole.frame(0)
+            except (OSError, ValueError, zipfile.BadZipFile, zlib.error):
+                log_exc("starfield.BlackHole.first")
+                self.hole = None
+        if not self.hole:
+            self.image = self._load_image(filename)
         self.kind = filename
-        if "pleiades" not in filename and random.random() < 0.4:
+        if not self.hole and "pleiades" not in filename and random.random() < 0.4:
             self.image = pygame.transform.flip(self.image, True, False)
         self.w = self.image.get_width()
         self.h = self.image.get_height()
@@ -412,8 +558,18 @@ class Nebula:
         _free_step(self, dt, dx, dy, FREE_PARALLAX["nebula"])
 
     def draw(self, surface):
+        if self.hole:
+            if self.hole.movie:
+                try:
+                    self.image = self.hole.frame(self._anim)
+                    self.hole.prefetch()
+                except (OSError, ValueError, zipfile.BadZipFile, zlib.error):
+                    log_exc("starfield.BlackHole.frame")
+                    self.hole.movie = None  # keep the last opaque frame and the moving lens
+            surface.blit(self.image, self.image.get_rect(center=(round(self.x), round(self.y))))
+            return
         # Pulse alpha on the instance surface — no per-frame copy
-        alpha = int(200 + 40 * abs(math.sin(self._anim * 0.4)))
+        alpha = int(168 + 32 * abs(math.sin(self._anim * 0.4)))
         self.image.set_alpha(alpha)
         surface.blit(self.image, (int(self.x - self.w // 2), int(self.y - self.h // 2)))
 
@@ -422,14 +578,37 @@ COMET_DIR = asset_path("sprites", "comet")
 
 
 class Comet:
-    """Rare cyan comet crossing the starfield. Frames from giphy.gif, black keyed out."""
+    """Choose one film and size for the whole crossing. Raid always requests solar."""
 
     _frames = None
+    FPS = 30
+    COUNT = 120
+    SIZE = (480, 270)
+    SCALE = (0.72, 0.95)
+    VARIANTS = ("boreal", "ice")
 
     @classmethod
-    def _load(cls):
-        if cls._frames is not None:
-            return cls._frames
+    def _load(cls, variant="boreal"):
+        if cls._frames is None:
+            cls._frames = {}
+            for name in (*cls.VARIANTS, "solar"):
+                try:
+                    film = Orbit({"archive": name + ".zip", "cell": cls.SIZE, "frames": cls.COUNT}, COMET_DIR)
+                    if film.archive.testzip() is not None:
+                        raise ValueError("Damaged comet film")
+                    cls._frames[name] = film
+                except (OSError, ValueError, zipfile.BadZipFile, zlib.error):
+                    log_exc("starfield.Comet." + name)
+            if not any(name in cls._frames for name in cls.VARIANTS):
+                cls._frames["legacy"] = cls._legacy()
+        if variant == "solar":
+            return cls._frames.get("solar", ())
+        if variant in cls._frames:
+            return cls._frames[variant]
+        return cls._frames.get("boreal") or cls._frames.get("ice") or cls._frames.get("legacy", ())
+
+    @staticmethod
+    def _legacy():
         frames = []
         if os.path.isdir(COMET_DIR):
             names = sorted(n for n in os.listdir(COMET_DIR) if n.endswith(".png"))
@@ -440,27 +619,21 @@ class Comet:
                     frames.append(img)
                 except Exception:
                     log_exc("starfield._load")
-        cls._frames = frames
         return frames
 
     def __init__(self):
-        frames = self._load()
+        self.variant = random.choice(self.VARIANTS)
+        frames = self._load(self.variant)
         self.alive = bool(frames)
         if not self.alive:
             return
         self.flip = random.random() < 0.5
-        scale = random.uniform(0.72, 0.95)
-        src = frames[0]
-        self.w = max(8, int(src.get_width() * scale))
-        self.h = max(8, int(src.get_height() * scale))
-        self.frames = []
-        for fr in frames:
-            img = pygame.transform.smoothscale(fr, (self.w, self.h))
-            if self.flip:
-                img = pygame.transform.flip(img, True, False)
-            self.frames.append(img)
+        self.scale = random.uniform(*self.SCALE)
+        self.w, self.h = (max(8, int(d * self.scale)) for d in self.SIZE)
+        self.frames = frames
+        self._last_frame = -1
         self.idx = 0.0
-        self.fps = 10.0
+        self.fps = self.FPS if isinstance(frames, Orbit) else 10
         # Fully off-screen, then slide in. Tail is top-left (or top-right if flipped).
         if self.flip:
             self.vx = -random.uniform(55, 90)
@@ -491,8 +664,12 @@ class Comet:
     def draw(self, surface):
         if not self.alive or not self.frames:
             return
-        img = self.frames[int(self.idx) % len(self.frames)]
-        surface.blit(img, (int(self.x), int(self.y)))
+        index = int(self.idx + 1e-8) % len(self.frames)
+        if index != self._last_frame:
+            img = pygame.transform.smoothscale(self.frames[index], (self.w, self.h))
+            self._image = pygame.transform.flip(img, True, False) if self.flip else img
+            self._last_frame = index
+        surface.blit(self._image, (int(self.x), int(self.y)))
 
 
 def prepare_assets():
@@ -501,6 +678,9 @@ def prepare_assets():
     Nebula sizing stays in _load_image at the original first-spawn moment.
     Raw nebulae are released as their scaled cache entries replace them.
     """
+    sky_light.opaque_dust(BASE_WIDTH, BASE_HEIGHT, COLOR_BG)
+    for name in BlackHole.NAMES:
+        BlackHole.film(name)
     for filename in PLANET_FILES:
         try:
             Planet._load_image(filename)
@@ -510,8 +690,9 @@ def prepare_assets():
     for filename in NEBULA_FILES:
         if filename not in Nebula._cache and filename not in Nebula._raw:
             try:
-                Nebula._raw[filename] = pygame.image.load(
-                    os.path.join(NEBULA_DIR, filename)).convert_alpha()
+                img = pygame.image.load(os.path.join(NEBULA_DIR, filename)).convert_alpha()
+                sky_light.cloud_light(img)
+                Nebula._raw[filename] = img
             except (OSError, pygame.error):
                 pass
     Comet._load()
@@ -522,6 +703,7 @@ class Starfield:
     """Parallax star layers + occasional planet / nebula."""
 
     def __init__(self):
+        self.sky_x = self.sky_y = self.elapsed = 0.0
         self.stars = []
         for _ in range(STAR_FAR_COUNT):
             self.stars.append(Star(layer=0))
@@ -618,6 +800,9 @@ class Starfield:
             for star in self.stars:
                 star.update(dt, player_dx)
 
+        self.elapsed += dt
+        self.sky_x = (self.sky_x - player_dx * .022) % BASE_WIDTH
+        self.sky_y = (self.sky_y + (-player_dy * .022 if self.free else dt * 5)) % BASE_HEIGHT
         for planet in self.planets[:]:
             planet.update_free(dt, player_dx, player_dy) if self.free else planet.update(dt, player_dx)
             if not planet.alive:
@@ -697,21 +882,32 @@ class Starfield:
             self.comet = Comet()
             self._comet_used = True
 
-    def draw(self, surface):
-        # Depth (back → front): nebula / galaxies → stars → planets
-        if self.nebula is not None:
+    def draw(self, surface, *, opaque=False):
+        if opaque:
+            layer = sky_light.opaque_dust(BASE_WIDTH, BASE_HEIGHT, COLOR_BG)
+        else:
+            layer = sky_light.dust(BASE_WIDTH, BASE_HEIGHT)
+        for x in (int(self.sky_x) - BASE_WIDTH, int(self.sky_x)):
+            for y in (int(self.sky_y) - BASE_HEIGHT, int(self.sky_y)):
+                surface.blit(layer, (x, y), special_flags=0 if opaque else pygame.BLEND_ADD)
+        # Lensed stars project outside the shadow, on top of the luminous disc.
+        hole = self.nebula.hole if self.nebula is not None else None
+        if self.nebula is not None and not hole:
             self.nebula.draw(surface)
 
         for galaxy in self.galaxies:
             galaxy.draw(surface)
 
-        blit = surface.blit
+        if hole:
+            self.nebula.draw(surface)
+        blit = hole.star_blitter(surface, self.nebula.x, self.nebula.y) if hole else surface.blit
         for star in self.stars_far:
-            blit(star.stamp, (int(star.x) - star.ox, int(star.y) - star.oy))
+            blit(star.stamp, (star.x - star.ox, star.y - star.oy))
         for star in self.stars_mid:
-            blit(star.stamp, (int(star.x) - star.ox, int(star.y) - star.oy))
-        for star in self.stars_near:
-            blit(star.stamp, (int(star.x) - star.ox, int(star.y) - star.oy))
+            blit(star.stamp, (star.x - star.ox, star.y - star.oy))
+        for index, star in enumerate(self.stars_near):
+            phase = round(1.5 + 1.5 * math.sin(self.elapsed * (1.3 + .05*index) + index*4))
+            blit(sky_light.flare(star.size, star.color, phase), (star.x - star.ox, star.y - star.oy))
 
         for planet in self.planets:
             planet.draw(surface)

@@ -19,8 +19,6 @@ from settings import BASE_HEIGHT, BASE_WIDTH
 
 FRAME = 1.0 / 30.0             # the bar is redrawn at most this often
 BAR_W, BAR_H = 560, 16
-AMBER = (255, 190, 90)
-AMBER_LIGHT = (255, 230, 170)
 
 _active = None
 
@@ -137,62 +135,18 @@ def _bar_rect():
     return pygame.Rect((BASE_WIDTH - BAR_W) // 2, BASE_HEIGHT // 2 + 70, BAR_W, BAR_H)
 
 
-def _fill(surface, rect, p, colour, light, t):
-    fill = int(rect.w * max(0.0, min(1.0, p)))
-    if fill <= 0:
-        return
-    pygame.draw.rect(surface, colour, (rect.x, rect.y, fill, rect.h), border_radius=rect.h // 2)
-    # a light that runs along the filled part
-    x = rect.x + int((t * 220) % max(1, fill))
-    glow = pygame.Rect(x - 18, rect.y + 3, 36, rect.h - 6).clip(pygame.Rect(rect.x, rect.y, fill, rect.h))
-    if glow.w > 0:
-        pygame.draw.rect(surface, light, glow, border_radius=3)
-
-
 def draw_arcade(surface, logo, label, p, t):
-    """The start of the game: the logo, LOADING and the bar, on the dark of the menus."""
-    import fonts
-    import menu_ui
-    surface.fill((6, 7, 14))
-    cy = BASE_HEIGHT // 2
-    if logo is not None:
-        w = min(logo.get_width(), 520)
-        img = logo if w == logo.get_width() else pygame.transform.smoothscale(
-            logo, (w, int(logo.get_height() * w / logo.get_width())))
-        surface.blit(img, ((BASE_WIDTH - img.get_width()) // 2, max(20, cy - 30 - img.get_height())))
-    head = fonts.title(30).render(label, True, menu_ui.TITLE)
-    surface.blit(head, ((BASE_WIDTH - head.get_width()) // 2, cy + 18))
-    r = _bar_rect()
-    pygame.draw.rect(surface, (14, 16, 28), r.inflate(10, 10), border_radius=(r.h + 10) // 2)
-    pygame.draw.rect(surface, menu_ui.PANEL_EDGE, r.inflate(10, 10), 2, border_radius=(r.h + 10) // 2)
-    _fill(surface, r, p, AMBER, AMBER_LIGHT, t)
-    pct = fonts.text(20).render(f"{int(round(p * 100))} %", True, menu_ui.TEXT)
-    surface.blit(pct, ((BASE_WIDTH - pct.get_width()) // 2, r.bottom + 16))
+    import launch_art
+    launch_art.orbit(surface, t, logo)
+    launch_art.console(surface, _bar_rect(), label, None, p, t, launch_art.GOLD)
 
 
 def draw_adventure(surface, title, label, p, t):
-    """A mission of the Adventure: the hangar of the station, the name of the mission in its copper cartouche, the bar on a
-    steel plate with its hazard strip, lit in the phosphor of the terminals."""
-    import fonts
+    import launch_art
     import phobos_ui
     bg = phobos_ui.backdrop("hangar")
     if bg is not None:
         surface.blit(bg, (0, 0))
     else:
         surface.fill((10, 12, 16))
-    cy = BASE_HEIGHT // 2
-    plate = pygame.Rect((BASE_WIDTH - 760) // 2, cy - 110, 760, 270)
-    phobos_ui.plate(surface, plate, hazard=True)
-    if title:
-        font = fonts.title(34)
-        while font.size(title)[0] > plate.w - 120 and font.get_height() > 18:
-            font = fonts.title(font.get_height() - 3)
-        phobos_ui.title(surface, font, title, BASE_WIDTH // 2, plate.y + 40)
-    head = fonts.title(24).render(label, True, phobos_ui.HOLO_TEXT)
-    surface.blit(head, ((BASE_WIDTH - head.get_width()) // 2, cy + 18))
-    r = _bar_rect()
-    pygame.draw.rect(surface, phobos_ui.CRT_BG, r.inflate(10, 10), border_radius=4)
-    pygame.draw.rect(surface, phobos_ui.STEEL_EDGE, r.inflate(10, 10), 3, border_radius=4)
-    _fill(surface, r, p, phobos_ui.CRT, (200, 255, 246), t)
-    pct = fonts.text(20).render(f"{int(round(p * 100))} %", True, phobos_ui.CRT_TEXT)
-    surface.blit(pct, ((BASE_WIDTH - pct.get_width()) // 2, r.bottom + 16))
+    launch_art.console(surface, _bar_rect(), label, title, p, t, launch_art.MINT)

@@ -1164,6 +1164,7 @@ def test_the_hud_is_drawn_on_the_screen(run):
     form.time = 10 ** 6
     form.level_time = 10 ** 6                                  # (no banner: only the HUD is in the top right corner)
     run.frames(2)
+    g._draw_canvas()  # direct presentation can otherwise leave the offscreen canvas unchanged
     import announce
     col = announce.INFO
     box = pygame.Rect(BASE_WIDTH - 420, 46, 410, 40)

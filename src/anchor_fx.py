@@ -46,8 +46,8 @@ TRAIL_FROM, TRAIL_TO = 0.008, 0.030      # how far back in the swirl (0..1) the 
 # the colours of the stars of the scrolling (src/starfield.py), far / middle / near layer, and the size of their dot
 STAR_COLOURS = (
     ((40, 60, 140), (50, 70, 160), (30, 50, 120), (60, 80, 180)),
-    ((80, 120, 220), (100, 140, 255), (70, 100, 200), (120, 160, 255)),
-    ((160, 190, 255), (200, 220, 255), (140, 180, 255), (180, 210, 255)),
+    ((80, 120, 220), (210, 165, 130), (70, 100, 200), (120, 160, 255)),
+    ((160, 190, 255), (200, 220, 255), (140, 180, 255), (255, 206, 155)),
 )
 STAR_SIZES = (1, 2, 3)
 CAPTION_FROM = 0.45          # the legend comes in between these two moments of the swirl

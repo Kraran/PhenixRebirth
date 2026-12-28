@@ -114,10 +114,12 @@ def draw_sliding(game, paint):
     finally:
         game.game_surface = real
         game._bar_hold = None
+    import hint_bar
+    import launch_art
+    launch_art.sweep(real, slide[0], slide[1] / SLIDE_SEC, hint_bar.BAND_Y)
     layer.set_alpha(int(255 * min(1.0, 0.15 + p)))
     real.blit(layer, (int(slide[0] * (1.0 - p) * SLIDE_PX), 0))
     layer.set_alpha(255)                             # (not None: on a per-pixel alpha layer it would drop that alpha)
-    import hint_bar
     for items, right, lit in held:
         hint_bar.draw(game, real, items, right=right, lit=lit)
     if slide[1] >= SLIDE_SEC:

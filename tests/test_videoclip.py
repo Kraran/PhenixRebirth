@@ -127,7 +127,7 @@ def test_the_game_uses_the_same_lookup(monkeypatch):
 
 def test_the_package_is_a_requirement_and_goes_into_the_exe():
     assert re.search(r"^imageio-ffmpeg", open(os.path.join(ROOT, "requirements.txt")).read(), re.M)
-    assert "collect-all imageio_ffmpeg" in open(os.path.join(ROOT, "build_exe.bat")).read()
+    assert "PhenixRebirth.spec" in open(os.path.join(ROOT, "build_exe.bat")).read()
     spec = open(os.path.join(ROOT, "PhenixRebirth.spec")).read()
     assert "collect_all('imageio_ffmpeg')" in spec and "videoclip" in spec
 

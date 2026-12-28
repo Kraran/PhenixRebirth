@@ -1,5 +1,13 @@
 # Roadmap — Phenix Rebirth
-Current release: **v1.8.1**
+Current release: **v2.0.0**
+
+## Done in 2.0.0
+
+- Titane armor plates and progressive hull breakup, Rubis shield and Spectre dishes, cannons, generators and launch ports.
+- Animated enemy poses, lateral ship roll, thrusters, smoke, projectiles and explosions.
+- Space backgrounds, asteroid and comet animation, black holes, landing sites and Raid terrain.
+- Revised HUD, menus and Adventure interface, with static, animated and random widescreen bezel options.
+- Windows launcher and isolated build with a startup check.
 
 ## Done in 1.8.1
 

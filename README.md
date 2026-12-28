@@ -1,6 +1,6 @@
 # Phenix Rebirth
 
-**Version 1.8.1**
+**Version 2.0.0**
 
 A modern, ultra-responsive PC remake of the classic arcade shooter **Phoenix** (1978 / 1980).
 
@@ -13,6 +13,12 @@ Free to play · Open source · MIT License
 ---
 
 ![Phenix Rebirth](docs/media/PhenixRebirth-loop.gif)
+
+## New in 2.0.0
+
+- The mothership now has a Titane hull with 151 destructible parts, a two-row Rubis shield and animated Spectre equipment. Follow the seams to open a firing lane.
+- Reworked flight, enemies, explosions, planets, comets, black holes, landing sites and Raid caves.
+- Redesigned menus, HUD and Adventure screens. Choose static or animated bezels and optionally change the theme at the start of each run.
 
 ## Screenshots
 
@@ -48,7 +54,7 @@ Free to play · Open source · MIT License
 - **The Guardians** (Adventure: the series *Guardians I-III* and *Bestiary VI*, then as reinforcements in later waves) — their laser goes through the dome and burns the birds below; once *Guardians III* is won, the workshop sells the reflective coating (2000 PTS, once, for both ships; the coated hull gleams gold in the hangar), which lets the dome and the Phenix form split it in two halves that slide around the ship (`src/guardian.py`, `src/laser_split.py`)
 - **Defence of Phobos I-III and Sacha** (Adventure, one compulsory mission per act) — the swarm rushes at Phobos in four waves (levels 11, 16, 21), each wave adding a kind, 3 Guardians in the last wave of II and III; Sacha, a young pilot of Phobos, flies beside you in his old EDF-17 C, flown by the computer and a little better each time (`src/wingman.py`): he cannot die, three hits or a collision send him home, his jets smoke more with each hit, and he talks on the radio
 - **END BONUS** (Adventure, once the game is finished) — FINAL BONUS - Asteroids, - Guardians, - Lunar Lander, - Scramble, - Space War and - Swarm (Nuée): endless runs that pay their points in credits without a penalty, until the ship is lost, with a record kept for each (Space War: one record per planet, Jupiter, Saturn, Uranus or Neptune, chosen in a menu like Lunar Lander; 20 torpedoes renewed at each level. Swarm: the last wave of Defence of Phobos II without an end, in five versions, alone, with Sacha flown by the computer or by a second player, or at the controls of his EDF-17 C; 10 % of the score in credits, one record per version, `src/swarm_bonus.py`)
-- **EDF - Opération Sentinelles silencieuses I-IV** (Adventure) — the SpaceWar level as four real missions, one per gas giant (Jupiter, Saturn, Uranus, Neptune): a briefing over a looping video of the planet, 20 antimatter torpedoes (the plasma is useless in their magnetic fields), one life, 2 or 3 levels each. The birds and the saucers pay their normal points and a failure costs the normal penalty. I opens once Bestiary I - First sortie is won, II and III in Act 2 (each once the one before is won), IV in Act 3; they are flown once each until IV is won, then all four can be played again. Winning IV unlocks the **antimatter missile**: one in every mission of the Adventure (in the arcade game only in the Adventure style, see *Options*), fired straight ahead with M / LB (rebindable); it destroys every enemy within a quarter of the screen of its impact, the Guardians too (the Alpha Guardian loses half its health; on the armour of a boss saucer: two bricks round the impact) and is lost if it touches nothing. The workshop sells the **launcher** (5000 PTS, permanent) and the **missiles** (1000 PTS each, consumable; one that is not fired stays for the next mission).
+- **EDF - Opération Sentinelles silencieuses I-IV** (Adventure) — the SpaceWar level as four real missions, one per gas giant (Jupiter, Saturn, Uranus, Neptune): a briefing over a looping video of the planet, 20 antimatter torpedoes (the plasma is useless in their magnetic fields), one life, 2 or 3 levels each. The birds and the saucers pay their normal points and a failure costs the normal penalty. I opens once Bestiary I - First sortie is won, II and III in Act 2 (each once the one before is won), IV in Act 3; they are flown once each until IV is won, then all four can be played again. Winning IV unlocks the **antimatter missile**: one in every mission of the Adventure (in the arcade game only in the Adventure style, see *Options*), fired straight ahead with M / LB (rebindable); it destroys every enemy within a quarter of the screen of its impact, the Guardians too (the Alpha Guardian loses half its health; on the armour of a boss saucer: plates within 52 pixels of the impact) and is lost if it touches nothing. The workshop sells the **launcher** (5000 PTS, permanent) and the **missiles** (1000 PTS each, consumable; one that is not fired stays for the next mission).
 - **Shield ship** — second craft: freeze + explosive barrier (2 s, 5 s cooldown)
 - Ship select at start (and P2 in hot-seat); blue tint only when both pick the same hull
 - Achievements in two pages, ARCADE (32) and ADVENTURE (32, Acts 1 to 3): a grid of illustrated cards (the frame's metal is the tier: steel, bronze, silver, gold; grey when locked) and a panel that tells how to get the one under the cursor, its tiers and the date; some are secret until found. The cursor turns the page at the edges of the grid (Tab / LB / RB: High Scores, Jukebox). The pictures are made by `tools/make_achievement_art.py`. The banners of the achievements just unlocked come one after the other
@@ -62,7 +68,7 @@ Free to play · Open source · MIT License
 
 ## Manuals
 
-Player manuals (PDF, v1.8.1): [Manuel FR](docs/PhenixRebirth-Manuel-FR.pdf) · [Manual EN](docs/PhenixRebirth-Manual-EN.pdf).
+Player manuals (PDF, v2.0.0): [Manuel FR](docs/PhenixRebirth-Manuel-FR.pdf) · [Manual EN](docs/PhenixRebirth-Manual-EN.pdf).
 They are built from `docs/manual/manual_FR.txt` and `manual_EN.txt` by `python docs/manual/build_manual.py` (needs
 `reportlab`, for this tool only). The list of the Adventure missions, [docs/STORY_MISSIONS.md](docs/STORY_MISSIONS.md), is
 written from the code by `python docs/manual/make_story_missions.py`.
@@ -71,6 +77,7 @@ written from the code by `python docs/manual/make_story_missions.py`.
 
 - Python **3.10+** (3.11 / 3.12 / 3.13 recommended)
 - [Pygame](https://www.pygame.org/) 2.5+
+- NumPy and ModernGL (included in `requirements.txt`)
 - [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/) (brings its own ffmpeg, used for the video clips; a
   `bin/ffmpeg.exe` placed next to the game takes precedence, then the PATH)
 
@@ -115,7 +122,16 @@ The Shield dome forms and goes away the same way, from its drawn pictures with c
 python main.py
 ```
 
-**Windows:** double-click `lancer.bat` (installs pygame if needed, then launches the game).
+**Windows** — Double-click `lancer.bat` after installing the requirements. The launcher
+checks the project's `.venv`, Python installations on PATH and common per-user
+installations. It selects an interpreter that can import the game dependencies.
+Run `lancer.bat --smoke-test` to check intro decoding, the menu and a gameplay
+frame without a window or sound. The check uses temporary save files.
+
+To build the Windows game, install PyInstaller in the same environment
+(`python -m pip install pyinstaller`) and run `build_exe.bat`. The script uses
+`PhenixRebirth.spec` and tests the build before copying it into
+`dist\PhenixRebirth`. Keep the executable and its `_internal` folder together.
 
 ## Controls
 

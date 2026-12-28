@@ -383,13 +383,20 @@ def test_the_hud_counts_down_the_swarm(run):
 
 
 # ------------------------------------------------------------------ the map scrolls
-def test_the_mission_map_always_shows_the_selected_mission(run):
+def test_the_mission_map_always_shows_the_selected_mission(run, monkeypatch):
     import pygame, story
     from i18n import t
     hub = _open(bestiary_s4=True)
     hub.pane = "map"
     assert len(hub.missions()) >= 11
     seen = []
+    fit = story._text_fit
+
+    def fitted(surface, font, text, *a, **k):
+        seen.append(str(text))
+        return fit(surface, font, text, *a, **k)
+
+    monkeypatch.setattr(story, "_text_fit", fitted)
     real = story._text
 
     def spy(surface, font, text, *a, **k):

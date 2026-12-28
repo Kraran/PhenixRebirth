@@ -69,6 +69,7 @@ def test_combat_layers_put_enemies_and_shots_above_hud_and_announcements_and_the
     monkeypatch.setattr(draw_frame.escort, "draw", lambda *a: None)
     game = SimpleNamespace(
         game_surface=surface, game_over=False, paused=False, hotseat_wait=False,
+        stage_transition=None, cheat_msg_timer=0,
         _draw_cheat_message=lambda: paint("announcement", (20, 20, 20))(surface),
         boss_saucer=SimpleNamespace(draw_body=paint("boss body", (90, 160, 50)),
                                     draw_shots=paint("boss shots", (200, 200, 30))),

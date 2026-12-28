@@ -1,48 +1,27 @@
 @echo off
+setlocal
 title Phenix Rebirth - Build EXE
-cd /d "%~dp0"
-
-echo.
-echo  Building PhenixRebirth.exe (folder mode, more reliable)...
-echo.
-
-python -m pip install --upgrade pyinstaller pygame imageio-ffmpeg
+cd /d "%~dp0" || exit /b 1
+call tools\python_windows.bat build
+if errorlevel 1 goto failed
+echo Compilation de Phenix Rebirth...
+rem Build outside dist so a failed build cannot erase the game or its saves.
+"%PHENIX_PYTHON%" -m PyInstaller --noconfirm --clean --distpath "build\windows" PhenixRebirth.spec
+if errorlevel 1 goto failed
+echo Verification du demarrage...
+start "" /wait "build\windows\PhenixRebirth\PhenixRebirth.exe" --smoke-test
 if errorlevel 1 (
-    echo [ERREUR] pip / pyinstaller
-    pause
-    exit /b 1
+    if exist "build\windows\PhenixRebirth\_internal\boot.log" type "build\windows\PhenixRebirth\_internal\boot.log"
+    goto failed
 )
+robocopy "build\windows\PhenixRebirth" "dist\PhenixRebirth" /E /XF boot.log /R:1 /W:1 /NFL /NDL /NJH /NP
+if errorlevel 8 goto failed
+echo [OK] dist\PhenixRebirth\PhenixRebirth.exe
+echo Conserver tout le dossier dist\PhenixRebirth.
+if /i not "%~1"=="--no-pause" pause
+exit /b 0
 
-python -m PyInstaller --noconfirm --clean --windowed --name "PhenixRebirth" ^
-  --icon "assets\icon.ico" ^
-  --paths src ^
-  --add-data "src;src" ^
-  --add-data "assets;assets" ^
-  --hidden-import game ^
-  --hidden-import settings ^
-  --hidden-import player ^
-  --hidden-import enemy ^
-  --hidden-import boss ^
-  --hidden-import explosion ^
-  --hidden-import starfield ^
-  --hidden-import sounds ^
-  --hidden-import i18n ^
-  --hidden-import highscores ^
-  --hidden-import videoclip ^
-  --collect-all imageio_ffmpeg ^
-  main.py
-
-if errorlevel 1 (
-    echo.
-    echo  [ERREUR] Build failed.
-    pause
-    exit /b 1
-)
-
-echo.
-echo  OK - Executable folder:
-echo    dist\PhenixRebirth\PhenixRebirth.exe
-echo.
-echo  Zip the whole folder dist\PhenixRebirth to distribute.
-echo.
-pause
+:failed
+echo [ERREUR] Echec de la compilation ou de la verification.
+if /i not "%~1"=="--no-pause" pause
+exit /b 1

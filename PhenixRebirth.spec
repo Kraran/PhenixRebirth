@@ -1,15 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
-
 from PyInstaller.utils.hooks import collect_all
 
-_ffmpeg = collect_all('imageio_ffmpeg')      # the ffmpeg executable of the clips
+datas = [('src', 'src'), ('assets', 'assets')]
+binaries = []
+hiddenimports = ['game', 'settings', 'player', 'enemy', 'boss', 'explosion', 'starfield', 'sounds', 'i18n', 'highscores', 'videoclip']
+tmp_ret = collect_all('imageio_ffmpeg')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+
 
 a = Analysis(
     ['main.py'],
     pathex=['src'],
-    binaries=_ffmpeg[1],
-    datas=[('src', 'src'), ('assets', 'assets')] + _ffmpeg[0],
-    hiddenimports=['game', 'settings', 'player', 'enemy', 'boss', 'explosion', 'starfield', 'sounds', 'i18n', 'highscores', 'videoclip'] + _ffmpeg[2],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

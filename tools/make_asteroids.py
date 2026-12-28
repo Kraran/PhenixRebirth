@@ -134,24 +134,28 @@ def make_rock(size, seed, frames=24, tint=(1.0, 0.97, 0.93), shape="lumpy"):
             d = np.sqrt((px - v[0]) ** 2 + (py - v[1]) ** 2 + (pz - v[2]) ** 2)
             bowl = np.clip(1 - d / rad, 0, 1)
             cr += -bowl * bowl * 0.9 + np.clip(1 - np.abs(d - rad * 1.05) / (rad * 0.35), 0, 1) * 0.14
-        height = h * 0.9 + h2 * 0.25 + cr * 0.35
+        # Broad facets survive rotation even on the smallest shards. Keep the
+        # high frequencies for mineral colour rather than noisy surface normals.
+        height = _fbm(lat, P, 3, 1.2) * 0.55 + cr * 0.48
         # bump: gradient of the height on the screen plane
         gx = np.gradient(height, axis=1) * size * 0.9
         gy = np.gradient(height, axis=0) * size * 0.9
         nxp = n3[0] - gx * 0.55; nyp = n3[1] - gy * 0.55; nzp = n3[2]
         ln = np.sqrt(nxp * nxp + nyp * nyp + nzp * nzp) + 1e-6
         lam = np.clip((nxp * light[0] + nyp * light[1] + nzp * light[2]) / ln, 0, 1)
-        shade = 0.20 + 0.95 * lam ** 0.9
-        shade *= 0.80 + 0.35 * np.clip(h, 0, 1)
-        # rim darkening toward the silhouette, soft
-        shade *= 0.55 + 0.45 * nz ** 0.5
-        base = np.array([0.66, 0.63, 0.60], np.float32)
-        warm = np.clip(h2 - 0.4, 0, 1)[..., None]
-        col = (base[None, None, :] * (1 + 0.22 * warm * np.array([0.7, 0.15, -0.4], np.float32))) * np.array(tint, np.float32)[None, None, :]
-        rgb = col * shade[..., None]
-        # a touch of cool rim light on the dark side
-        rim = (1 - nz) ** 3 * 0.10
-        rgb = rgb + np.array([0.25, 0.30, 0.45], np.float32)[None, None, :] * rim[..., None] * (1 - lam[..., None])
+        # Iron, copper and amethyst. The seams follow the same 3D field as the relief.
+        stone, ore = {
+            "lumpy": ((0.69, 0.79, 0.95), (0.10, 0.80, 1.0)),
+            "long": ((0.95, 0.68, 0.50), (1.0, 0.44, 0.08)),
+            "chunk": ((0.79, 0.66, 0.93), (0.79, 0.38, 1.0)),
+        }[shape]
+        diffuse = lam * (0.55 + 0.55 * nz) * (0.50 + 0.55 * h + 0.25 * h2)
+        shade = 0.65 * diffuse + 0.35 * np.round(diffuse * 6) / 6
+        rgb = (0.065, 0.09, 0.17) + shade[..., None] * np.array(stone)
+        veins = np.clip(1 - abs(h - 0.53) * 32, 0, 1) * np.clip((h2 - 0.46) * 8, 0, 1)
+        rim = (1 - nz) ** 2 * (0.45 + h)
+        rgb += (0.78 * veins + 0.75 * rim)[..., None] * np.array(ore)
+        rgb *= tint
         rgb = np.clip(rgb, 0, 1)
         out = np.zeros((size, size, 4), np.uint8)
         out[..., :3] = (rgb * 255).astype(np.uint8)

@@ -30,7 +30,8 @@ def clean_user_settings(data):
         "language": None,  # (None: the very first start, the language of the system: sys_lang.detect)
         "show_fps": False,
         "scanlines": 0,  # 0=off, 1/2/3 intensity
-        "bezel_style": "phoenix",  # off | phoenix | (future styles)
+        "bezel_style": "phoenix",
+        "bezel_motion": True,
         "monitor_index": 0,
         "gpu_present": True,  # SDL2 GPU upscale (falls back to CPU)
         "vsync_mode": "adaptive",  # on | adaptive | off
@@ -50,7 +51,7 @@ def clean_user_settings(data):
         "control_pref": ("auto", "keyboard", "gamepad"),
         "display_mode": ("fullscreen", "window", "borderless"),
         "language": LANG_CODES,
-        "bezel_style": ("off", "phoenix", "tesla", "blue", "fire"),
+        "bezel_style": ("off", "phoenix", "tesla", "blue", "fire", "random"),
         "vsync_mode": ("on", "adaptive", "off"),
         "audio_mix": ("sfx", "sfx_music", "music", "off"),
         "season_force": ("", "xmas", "halloween"),

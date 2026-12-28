@@ -31,6 +31,7 @@ from text_cache import TextCache
 from user_settings import load_user_settings
 from errlog import log_exc
 import fonts
+import menu_art
 
 
 def early_language():
@@ -45,6 +46,10 @@ def early_language():
 def init_display(game):
     """First start only: read display prefs, open the window, create the canvas."""
     pad_map.setup_hints()                # (before SDL opens the pads: a Switch pad confirms with its bottom button too)
+    # Prefer the faster SCALED upload path on Windows, honour a driver selected
+    # by the launcher and keep SDL's normal fallback if D3D11 is unavailable.
+    if os.name == "nt" and os.environ.get("SDL_VIDEODRIVER", "windows") == "windows":
+        os.environ.setdefault("SDL_RENDER_DRIVER", "direct3d11")
     pygame.init()
     # Load display prefs early so the FIRST (and only) window is correct
     try:
@@ -138,6 +143,7 @@ def reset_run(game):
     game.hs_phase = None
     game.stage = 1
     game.stage_transition = None
+    game._entry_age = None
     game.transition_timer = 0.0
     game.boss_saucer = None
     game.boss_bird_timer = 0.0
@@ -194,6 +200,7 @@ def init_run_state(game):
     game.stage = 1
     game.DEBUG_LIGHT_BG = False
     game.stage_transition = None  # None | "fly_up" | "arrive"
+    game._entry_age = None
     game.transition_timer = 0.0
     game.boss_saucer = None
     game.boss_bird_timer = 0.0
@@ -297,6 +304,11 @@ def init_fonts_and_logo(game):
     game.body_font = fonts.body(22)              # what is read at length: help of the options, descriptions
     game.read_font = fonts.body(28)              # the Adventure's story
     game.help_small = fonts.body(20)             # the help pages, the achievements' descriptions
+    # Resolve the score, lives and gauge typefaces before the first combat frame.
+    for size in (15, 16, 19, 20, 29, 40):
+        fonts.title(size)
+    for size in (18, 20, 23):
+        fonts.text(size)
     game.text_cache = TextCache()
     game._opt_help_cache = {}
     game._credits_layout_cache = None
@@ -318,14 +330,11 @@ def init_fonts_and_logo(game):
                 loading.report()
                 try:
                     img = pygame.image.load(fp).convert_alpha()
-                    # Fit width ~720 max for menu
-                    # Menu-friendly size (~560px wide)
-                    max_w = 560
-                    if img.get_width() != max_w:
-                        scale = max_w / img.get_width()
-                        img = pygame.transform.smoothscale(
-                            img, (max_w, max(1, int(img.get_height() * scale)))
-                        )
+                    # Preserve the old frame height for the subtitle and credits.
+                    height = max(1, int(img.get_height()*560/img.get_width()))
+                    extended = menu_art.logo_flames(img)
+                    width = round(extended.get_width()*height/extended.get_height())
+                    img = pygame.transform.smoothscale(extended, (width, height))
                     game.logo_frames.append(img)
                 except Exception:
                     log_exc("game_init.init_fonts_and_logo")
@@ -346,7 +355,9 @@ def init_effects_state(game):
     game.ship_anim_t = 0.0
     try:
         import asteroids
-        asteroids.warm_glows()        # the ring map of the big lights of a blast (~0.1 s now, not at the first blast)
+        import combat_fx
+        asteroids.warm_glows()
+        combat_fx.warm_blasts()
     except Exception:
         from errlog import log_exc
         log_exc("game_init.warm_glows")
@@ -459,6 +470,8 @@ def init_settings(game, soft):
     game._scanline_level_cached = None
     if not hasattr(game, "bezel_style"):
         game.bezel_style = user.get("bezel_style", "phoenix")
+    if not hasattr(game, "bezel_motion"):
+        game.bezel_motion = user.get("bezel_motion", True)
     if not hasattr(game, "gpu_present"):
         game.gpu_present = bool(user.get("gpu_present", True))
     if not hasattr(game, "_gpu"):
@@ -474,6 +487,7 @@ def init_settings(game, soft):
         ("tesla", "bezel_tesla"),
         ("blue", "bezel_blue"),
         ("fire", "bezel_fire"),
+        ("random", "bezel_random"),
     ]
     valid = {s[0] for s in game.BEZEL_STYLES}
     if getattr(game, "bezel_style", "phoenix") not in valid:

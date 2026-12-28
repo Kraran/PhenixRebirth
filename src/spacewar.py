@@ -28,6 +28,10 @@ import random
 import threading
 
 import pygame
+import enemy_motion
+import announce
+import combat_fx
+import sky_light
 
 import asteroids
 from errlog import log_exc
@@ -235,6 +239,7 @@ def star_image():
             img = pygame.image.load(asset_path("sprites", "spacewar", PLANET + ".png")).convert_alpha()
             if img.get_width() != d["draw"]:
                 img = pygame.transform.smoothscale(img, (d["draw"], d["draw"]))
+            sky_light.sunlight(img, PLANET, d["r"], d["r"])
         except Exception:
             log_exc("spacewar.star_image")
             n = int(d["draw"])
@@ -471,8 +476,12 @@ class Bird:
                 k = int(150 * min(1.0, self.hit / HIT_FLASH))
                 img.fill((k, k, k, 0), special_flags=pygame.BLEND_RGB_ADD)
             return img
-        imgs = bird_images(self.kind)
-        img = imgs[int(self.phase * 6) % len(imgs)]
+        poses = enemy_motion.birds(self.kind)
+        if poses:
+            img = poses[enemy_motion.index(self.phase * 6)]
+        else:
+            imgs = bird_images(self.kind)
+            img = imgs[int(self.phase * 6) % len(imgs)]
         return pygame.transform.rotate(img, -math.degrees(self.ast_angle) - 90.0)
 
 
@@ -600,7 +609,28 @@ class SpaceWarFormation:
         except Exception:
             log_exc("spacewar._say")
             return
-        surface.blit(img, (BASE_WIDTH // 2 - img.get_width() // 2, int(cy - img.get_height() / 2)))
+        if cy < BASE_HEIGHT - 80:
+            plate = announce.plate(img.get_width()+66, img.get_height()+16, "standard", color, framed=True)
+            surface.blit(plate, plate.get_rect(center=(BASE_WIDTH//2, cy)))
+        surface.blit(img, img.get_rect(center=(BASE_WIDTH//2, cy)))
+
+    def _notices(self, surface):
+        if self.level_time < ANNOUNCE and self.started and not (self.pause > 0 or self.won or self.exhausted):
+            if self.endless:
+                msg = _label("story_spacewar_level_endless").format(n=self.level)
+            else:
+                msg = _label("story_spacewar_level").format(n=self.level, m=len(self.levels))
+            self._say(surface, msg, (139, 221, 255), 135)
+            if any(b.kind == SAUCER for b in self.birds):
+                self._say(surface, _label("story_spacewar_boss"), (255, 120, 100), 196)
+        if self.won:
+            self._say(surface, _label("mission_complete"), (140, 255, 170), 200)
+        elif self.pause > 0 and (self.endless or self.level < len(self.levels)):
+            self._say(surface, _label("story_spacewar_next"), (140, 255, 170), 200)
+        elif self.exhausted:
+            self._say(surface, _label("story_spacewar_empty"), (255, 120, 100), 200)
+        if self.level == 1 and self.time < HINT_SECONDS and self.started:
+            self._say(surface, _label("story_spacewar_hint"), (170, 200, 255), BASE_HEIGHT - 40)
 
     def _life_bar(self, surface, b):
         w = 56
@@ -612,6 +642,7 @@ class SpaceWarFormation:
         img = star_image()
         asteroids._add_glow(surface, PLANETS[PLANET]["glow"], (CX, CY), int(STAR_R * 2) + 70)
         surface.blit(img, (int(CX - img.get_width() / 2), int(CY - img.get_height() / 2)))
+        self._notices(surface)
         for b in self.birds:
             if b.alive:
                 asteroids._blit_wrapped(surface, b.image(), b.x, b.y)
@@ -628,7 +659,7 @@ class SpaceWarFormation:
             elif p.kind == "fire":
                 asteroids._add_glow(surface, (255, 170, 60), (p.x, p.y), max(4, int(p.size * 7 * a + 4)))
             elif p.kind == "spark":
-                pygame.draw.line(surface, (255, int(220 * a), int(120 * a)), (p.x, p.y), (p.x - p.vx * 0.04, p.y - p.vy * 0.04), 2)
+                combat_fx.ember(surface, p.x, p.y, p.vx, p.vy, 3, (255, 198, 85), a)
             elif p.kind == "flash":
                 k = 1.0 - a
                 asteroids._add_glow(surface, (255, 150, 40), (p.x, p.y), int(p.size * 2 * (1.0 + 1.2 * k)))
@@ -640,20 +671,6 @@ class SpaceWarFormation:
             else:
                 asteroids._add_glow(surface, (255, 60, 40), (tp.x, tp.y), 24)
                 pygame.draw.circle(surface, (255, 200, 180), (int(tp.x), int(tp.y)), 3)
-        if self.level_time < ANNOUNCE and self.started:
-            if self.endless:
-                msg = _label("story_spacewar_level_endless").format(n=self.level)
-            else:
-                msg = _label("story_spacewar_level").format(n=self.level, m=len(self.levels))
-            self._say(surface, msg, (255, 215, 120), 150)
-        if self.level_time < ANNOUNCE and self.started and any(b.kind == SAUCER for b in self.birds):
-            self._say(surface, _label("story_spacewar_boss"), (255, 120, 100), 182)
-        if self.pause > 0 and self.level < len(self.levels):
-            self._say(surface, _label("story_spacewar_next"), (140, 255, 170), 200)
-        if self.exhausted:
-            self._say(surface, _label("story_spacewar_empty"), (255, 120, 100), 200)
-        if self.level == 1 and self.time < HINT_SECONDS and self.started:
-            self._say(surface, _label("story_spacewar_hint"), (170, 200, 255), BASE_HEIGHT - 40)
 
 
 def draw_torpedo(surface, x, y, ux, uy, tip, k=1.0):

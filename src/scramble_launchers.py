@@ -80,6 +80,9 @@ def picture(dead=False):
     import scramble_base as sb
     pic = _PICS.get(bool(dead))
     if pic is None:
+        from scramble_view import equipment
+        pic = _PICS[bool(dead)] = equipment("wreck" if dead else "turret", (sb.TURRET_W, sb.TURRET_H))
+    if pic is None:
         big = pygame.Surface((UP[0] * K, UP[1] * K), pygame.SRCALPHA)
         _casemate(big, K, dead)
         big = pygame.transform.rotate(big, 90)                     # (muzzle up -> muzzle to the left)
@@ -142,8 +145,8 @@ def draw(surface, t, l, tp, now):
         asteroids._add_glow(surface, (255, 60, 40), (sx, sy), int(4 + 8 * lvl))
         pygame.draw.circle(surface, _mix((70, 20, 16), (255, 200, 180), lvl), (round(sx), round(sy)), 1)
     # its eye: red, flaring as it is about to fire
-    ex0, ey0 = _to_screen(x, tp, 6, 21.1)
-    ex1, ey1 = _to_screen(x, tp, 20, 18.5)
+    ex0, ey0 = _to_screen(x, tp, 7, 18.5)
+    ex1, ey1 = _to_screen(x, tp, 19, 16)
     glow = {"idle": 0.45, "warn": 0.6 + 0.4 * math.sin(now * 40), "fire": 1.0, "reload": 0.3}[st]
     col = _mix((60, 8, 8), (255, 70, 50), glow)
     pygame.draw.rect(surface, col, (round(ex0), round(ey1) + 1, max(1, round(ex1 - ex0)), round(ey0 - ey1) - 2))

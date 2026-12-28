@@ -5,6 +5,7 @@ Kinds: enemy, bullet, collision, edge, gameover, electric, flame, shield ripple.
 Object lifetime is short; Game caps concurrent instances for performance.
 """
 import pygame
+import combat_fx
 import math
 import random
 
@@ -39,6 +40,7 @@ class Explosion:
         self.x = float(x)
         self.y = float(y)
         self.kind = kind
+        self.hull_fragment = False
         self.delay_frames = int(delay_frames)
         self.particles = []
         self.debris = []
@@ -352,6 +354,16 @@ class Explosion:
         
         alpha = max(0.0, self.life / self.max_life)
         
+        if self.hull_fragment:
+            # A hundred hull plates can burst together. Keep the large waves for the core.
+            if self.flashes[0]["life"] > 0:
+                radius = 8 + int(self.x + self.y) % 8
+                combat_fx.blast(surface, (int(self.x), int(self.y)), radius, False, self.flashes[0]["life"])
+            for p in self.particles[::4]:
+                combat_fx.ember(surface, self.x+p["x"], self.y+p["y"], p["vx"], p["vy"],
+                                p["size"]*alpha, (255, 158, 53), alpha)
+            return
+
         for r in self.rings:
             if r["r"] >= r["max_r"] * 0.96:
                 continue
@@ -359,16 +371,14 @@ class Explosion:
             c = r["color"]
             col = (int(c[0] * ring_alpha), int(c[1] * ring_alpha), int(c[2] * ring_alpha))
             if col[0] + col[1] + col[2] > 25:
-                pygame.draw.circle(surface, col, (int(self.x), int(self.y)), int(r["r"]), max(1, r["width"]))
-        
-        for f in self.flashes:
-            if f["life"] <= 0:
-                continue
-            fa = max(0.0, min(1.0, f["life"]))
-            c = f["color"]
-            rad = int(f["r"] * (0.5 + 0.5 * fa))
-            col = (int(c[0] * fa), int(c[1] * fa), int(c[2] * fa))
-            pygame.draw.circle(surface, col, (int(self.x), int(self.y)), rad)
+                combat_fx.wave(surface, (int(self.x), int(self.y)), int(r["r"]), r["width"], col)
+
+        if self.kind == "dust":
+            combat_fx.light(surface, self.x, self.y, 15, (210, 190, 150), round(alpha*5)/10)
+        elif self.flashes and self.flashes[0]["life"] > 0:
+            flash = self.flashes[0]
+            combat_fx.blast(surface, (int(self.x), int(self.y)), flash["r"],
+                            self.kind in ("electric", "shield", "edge"), flash["life"])
 
         for tng in getattr(self, "tongues", ()):
             tw, th = tng["w"], tng["h"]
@@ -380,7 +390,17 @@ class Explosion:
             else:
                 fa = alpha
             col = (int(c[0] * fa), int(c[1] * fa), int(c[2] * fa))
-            if tw >= 2 and th >= 2 and sum(col) > 20:
+            if tw < 2 or th < 2 or sum(col) <= 20:
+                continue
+            if tng["kind"] == "fire":
+                cx = px + tw/2
+                tip = cx + tw*math.sin(py*.07)
+                combat_fx.light(surface, cx, py+th*.65, 20, c, round(alpha*5)/10)
+                pygame.draw.polygon(surface, col, [(cx,py+th), (px,py+th*.65),
+                                    (tip,py), (px+tw,py+th*.7)])
+                pygame.draw.line(surface, (int(255*fa), int(240*fa), int(150*fa)),
+                                 (cx,py+th*.85), (cx,py+th*.5), 2)
+            else:
                 pygame.draw.ellipse(surface, col, (px, py, int(tw), int(th)))
 
         for pts in getattr(self, "bolts", ()):
@@ -400,23 +420,18 @@ class Explosion:
             py = int(self.y + p["y"])
             c = p["color"]
             col = (int(c[0] * alpha), int(c[1] * alpha), int(c[2] * alpha))
-            r = max(1, int(size))
-            if r <= 2:
-                surface.fill(col, (px - r, py - r, r * 2, r * 2))
+            if self.kind == "dust":
+                pygame.draw.circle(surface, col, (px, py), max(1, int(size)))
             else:
-                pygame.draw.circle(surface, col, (px, py), r)
-        
+                combat_fx.ember(surface, px, py, p["vx"], p["vy"], size, c, alpha)
+
         for s in self.sparks:
             if s["life"] <= 0:
                 continue
             sa = max(0.0, s["life"] / s["max_life"])
             c = s["color"]
-            col = (int(c[0] * sa), int(c[1] * sa), int(c[2] * sa))
-            x1, y1 = int(self.x + s["x"]), int(self.y + s["y"])
-            x2 = int(self.x + s["x"] - s["vx"] * 0.02)
-            y2 = int(self.y + s["y"] - s["vy"] * 0.02)
-            pygame.draw.line(surface, col, (x1, y1), (x2, y2), 2)
-        
+            combat_fx.ember(surface, self.x+s["x"], self.y+s["y"], s["vx"], s["vy"], 2, c, sa)
+
         for d in self.debris:
             if alpha < 0.06:
                 continue
@@ -433,6 +448,7 @@ class Explosion:
                 ry = cx * sin_a + cy * cos_a
                 points.append((px + rx, py + ry))
             pygame.draw.polygon(surface, col, points)
+            pygame.draw.line(surface, tuple(min(255, v+int(82*alpha)) for v in col), points[0], points[1])
 
 
 class TeslaCoilFx:

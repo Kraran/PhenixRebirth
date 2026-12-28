@@ -261,7 +261,11 @@ def test_stars_are_drawn_into_the_swirl(display):
     lit = shot.sum(axis=2) > 90
     assert lit.sum() > 600                                       # plenty of them
     bright = shot[lit]
-    assert (bright[:, 2] >= bright[:, 0]).all()                # the bluish stars of the scrolling
+    # The scrolling sky mixes a majority of blue stars with warm amber stars.
+    blue = bright[:, 2] > bright[:, 0]
+    amber = (bright[:, 0] > bright[:, 1]) & (bright[:, 1] > bright[:, 2])
+    assert blue.sum() > amber.sum() > 0
+    assert (blue | amber).all()
     out = pygame.Surface(SIZE)
     fx.t = 1.0
     fx.draw(out)
@@ -440,7 +444,8 @@ def test_the_vortex_is_on_screen_and_the_map_after_it(run):
     for name, t in (("swirl", 0.9), ("flash_end", SWIRL_SEC + FLASH_SEC + 0.01), ("late", TOTAL_SEC - 0.2)):
         g.anchor_fx.t = t
         run.frames(1)
-        seen[name] = _px(g.screen)
+        # The flash covers the playfield, while ultrawide bezels remain lit normally.
+        seen[name] = _px(g.screen.subsurface(g.view_rect) if g.bezel_active else g.screen)
         g.anchor_fx.t = t
     assert float(seen["swirl"][..., 2].mean()) < float(seen["swirl"][..., 0].mean()) + 14   # no blue wash any more: space
     assert float(seen["flash_end"].mean()) > 200                                              # the flash

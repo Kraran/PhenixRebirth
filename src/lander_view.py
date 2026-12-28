@@ -6,11 +6,16 @@ its mother planet in the sky (Saturn, Jupiter, Mars, Neptune; the other asteroid
 places look like. Everything heavy is made once per body: the sky and the two tiles of texture of the ground. A frame only slides and scales
 those tiles, cuts the ground out of them with the polygon of the relief and lays the light on its edge.
 """
+from functools import lru_cache
 import math
 import threading
+import zipfile
+import zlib
 
 import numpy as np
 import pygame
+import sky_light
+import hud_display
 import loading
 
 import announce
@@ -47,6 +52,47 @@ PLANET_DRAW = {                             # the mother planet: (width of its p
 
 
 # ------------------------------------------------------------------ textures (made once)
+# Shadow, cleaved face, lit facet, mineral seam. "ice" is Titan.
+STRATA = {
+    "deimos": ((18, 14, 28), (135, 69, 49), (255, 190, 122), (255, 99, 32)),
+    "rock":   ((10, 15, 32), (65, 85, 119), (194, 214, 240), (49, 224, 255)),
+    "europa": ((7, 27, 55), (54, 139, 173), (201, 249, 255), (67, 255, 238)),
+    "ice":    ((28, 16, 29), (151, 92, 48), (255, 219, 148), (255, 184, 39)),
+    "triton": ((20, 15, 46), (110, 75, 145), (248, 188, 237), (212, 100, 255)),
+}
+
+
+def rock_palette(style):
+    """Shared by the lander surface and the Raid cliffs."""
+    shadow, face, lip, ore = np.asarray(STRATA[style], dtype=np.float32)
+    ramp = np.stack([np.interp(np.arange(256), (7, 59, 175), stops)
+                     for stops in zip(shadow, face, lip)], axis=1).astype(np.float32)
+    return ramp, lip, ore
+
+
+@lru_cache(maxsize=1)
+def _strata_maps():
+    """Seamless in both axes so the ground stays continuous through a zoom."""
+    size = TILES[0][0]
+    rock = pygame.image.load(asset_path("sprites", "raid_basalt.png"))
+    rgb = pygame.surfarray.array3d(pygame.transform.smoothscale(rock, (size + 64,) * 2)).astype(np.float32)
+    blend = np.linspace(0, 1, 64, dtype=np.float32)[:, None, None]
+    for axis in (0, 1):
+        a = np.swapaxes(rgb, 0, axis)
+        a[:64] = a[-64:] * (1 - blend) + a[:64] * blend
+    r, g, b = rgb[:size, :size].transpose(2, 0, 1)
+    return (0.25 * r + 0.6 * g + 0.15 * b).astype(np.uint8), np.clip((g - r - 28) / 77, 0, 1)
+
+
+@lru_cache(maxsize=len(LOOKS))
+def _bedrock(style):
+    level, veins = _strata_maps()
+    palette, _, ore = rock_palette(style)
+    col = palette[level]
+    col += (ore - col) * veins[..., None]
+    return pygame.surfarray.make_surface(col.astype(np.uint8)).convert()
+
+
 def _octave(size, cells, rng):
     lattice = rng.random((cells, cells))
     t = np.arange(size) * cells / float(size)
@@ -220,6 +266,7 @@ def _stars(sky):
     """The sky of a body without air (one flat colour) with its stars, as one opaque picture (an opaque blit is much faster)."""
     rng = np.random.default_rng(4)
     layer = sky.copy()
+    layer.blit(sky_light.dust(W, H), (0, 0), special_flags=pygame.BLEND_ADD)
     for _ in range(300):
         x, y = int(rng.integers(0, W)), int(rng.integers(0, H))
         v = int(rng.uniform(70, 255))
@@ -240,6 +287,7 @@ def _planet_picture(name, width, tint=(255, 255, 255), keep=1.0, disc=0.5):
     crop = img.subsurface(box).copy()
     height = max(1, int(round(width * box.height / box.width)))
     crop = pygame.transform.smoothscale(crop, (int(width), height))
+    sky_light.sunlight(crop, name, width * disc, min(height / 2, width * disc))
     pad = int(width * 0.22)
     canvas = pygame.Surface((int(width) + 2 * pad, height + 2 * pad))
     # the glow: a halo that fades out around the middle of the disc
@@ -280,13 +328,15 @@ def _asteroid_items():
     for i, (size, light) in enumerate(plan):
         img = sources[i % 2]
         k = size / float(max(img.get_size()))
-        pic = pygame.transform.rotozoom(img, float(rng.uniform(0, 360)), k)
+        angle = float(rng.uniform(0, 360))
+        pic = pygame.transform.rotozoom(img, angle, k)
         shade = pygame.Surface(pic.get_size(), pygame.SRCALPHA)
         shade.fill((int(255 * light),) * 3 + (255,))
         pic.blit(shade, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         x = float(rng.uniform(80, W - 80))
         y = float(rng.uniform(40, H * 0.62))
-        items.append((pic, x, y, 40.0 + size * 0.6))
+        motion = (angle, size, int(255 * light)) if i % 2 == 0 else None
+        items.append((pic, x, y, 40.0 + size * 0.6, motion))
     return items
 
 
@@ -386,17 +436,44 @@ def relief(terrain, z, cam_x, cam_y):
     return CX + (wx - cam_x) * z, wx, gy, CY + (gy - cam_y) * z
 
 
+@lru_cache(maxsize=1)
+def _deck():
+    return pygame.image.load(asset_path("sprites", "lander_deck.png")).convert_alpha()
+
+
+@lru_cache(maxsize=64)
+def _lamp(radius, colour):
+    """Soft light added over both sky and metal."""
+    glow = pygame.Surface((2 * radius + 1,) * 2)
+    for r in range(radius, 0, -1):
+        pygame.draw.circle(glow, tuple(round(v * (1 - r / radius) ** 2) for v in colour),
+                           (radius, radius), r)
+    return glow
+
+
 class View:
     """The picture of the level, kept from one frame to the next (the surfaces are reused)."""
 
     def __init__(self, style):
         self.style = style
         self.assets = assets(style)
+        self.rock_frames = {}
+        self.pallas = None
+        if self.assets["rocks"]:
+            from starfield import Planet, ANIMATED
+            self.pallas = Planet._load_film("asteroid_pallas.png")
+            self.pallas_info = ANIMATED["asteroid_pallas.png"]
         self.layer = pygame.Surface((W, H), pygame.SRCALPHA)
         self.mask = pygame.Surface((W, H), pygame.SRCALPHA)
         self.light = pygame.Surface((W, H), pygame.SRCALPHA)
         self.scaled = {}                                        # (tile, quantised zoom) -> the tile at that size
         self.fonts = {}
+        self.decks = {}
+        self.shade = pygame.Surface((W, 300))
+        x = np.minimum(np.arange(W), np.arange(W)[::-1])[:, None]
+        y = np.arange(300)[None, :]
+        falloff = np.clip((410 - x) / 135, 0, 1) * np.clip((300 - y) / 115, 0, 1)
+        pygame.surfarray.pixels3d(self.shade)[:] = (255 - 145 * falloff)[..., None]
         self.depth_bars = [None] + [self._bar(255 - int(min(190, i * 9.0))) for i in range(1, 24)]     # the shade of each depth strip
         self.boulder_cols = {}                                  # id(terrain) -> (terrain, the colours of its boulders)
         self.slopes = {}                                        # id(terrain) -> the table of the light on its slopes
@@ -418,7 +495,8 @@ class View:
             if len(self.scaled) > 12:
                 self.scaled.clear()
             size = TILES[k][1] * q // ZQ
-            pic = pygame.transform.smoothscale(self.assets["tiles"][k], (size, size))
+            source = _bedrock(self.style) if k == 0 else self.assets["tiles"][k]
+            pic = pygame.transform.smoothscale(source, (size, size))
             self.scaled[key] = pic
         return pic
 
@@ -438,7 +516,7 @@ class View:
                     surface.blit(self.assets["stars"], (dx, dy))
         else:
             surface.blit(self.assets["sky"], (0, 0))
-        self._mother(surface, cam_x, cam_y)
+        self._mother(surface, cam_x, cam_y, form.time)
         if LOOKS[self.style]["sky"] == "haze":
             self._haze(surface, cam_x, cam_y, z)
         terrain = form.terrain
@@ -446,9 +524,11 @@ class View:
         if float(sy.min()) < H + 10:
             self._ground(surface, form, sxs, sy, wx, z, cam_x, cam_y)
         self._boulders(surface, terrain, z, cam_x, cam_y)
+        # Dim the corners behind the instruments, including bright planets.
+        surface.blit(self.shade, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
         self._pads(surface, form, z, cam_x, cam_y)
 
-    def _mother(self, surface, cam_x, cam_y):
+    def _mother(self, surface, cam_x, cam_y, elapsed=0.0):
         """The mother planet in the sky (or the other asteroids). They slide a little when the ship moves (the nearer, the more),
         in a loop with the world so that nothing jumps when the ground comes round."""
         turn = math.sin(2 * math.pi * cam_x / lander.WORLD)
@@ -460,7 +540,24 @@ class View:
             if self.assets["stars"] is not None:
                 surface.blit(back, where)                        # (the planet hides the stars behind it; Titan keeps its haze)
             surface.blit(pic, where, special_flags=pygame.BLEND_ADD)
-        for pic, x, y, amp in self.assets["rocks"]:
+        for j, (pic, x, y, amp, motion) in enumerate(self.assets["rocks"]):
+            if motion and self.pallas:
+                angle, size, grey = motion
+                phase = elapsed / self.pallas_info["period"] + angle / 360
+                index = int(phase * len(self.pallas)) % len(self.pallas)
+                previous, frame = self.rock_frames.get(j, (None, None))
+                if previous != index:
+                    try:
+                        cell = self.pallas[index]
+                    except (OSError, ValueError, zipfile.BadZipFile, zlib.error):
+                        self.pallas = None
+                    else:
+                        # The visible rock spans about three quarters of its transparent cell.
+                        frame = pygame.transform.rotozoom(cell, angle, size / (0.75 * cell.get_width()))
+                        frame.fill((grey, grey, grey, 255), special_flags=pygame.BLEND_RGBA_MULT)
+                        self.rock_frames[j] = index, frame
+                if self.pallas:
+                    pic = frame
             surface.blit(pic, (round(x - pic.get_width() / 2 - amp * turn), round(y - pic.get_height() / 2 - rise * amp / 60.0)))
 
     def _haze(self, surface, cam_x, cam_y, z):
@@ -513,7 +610,7 @@ class View:
         for k, (_, world) in enumerate(TILES):
             tile = self._tile(k, z)
             if k == 1:
-                tile.set_alpha(110)
+                tile.set_alpha(60)
             origins.append((tile, tile.get_width()) + tuple(tile_origin(tile.get_width(), z, cam_x, cam_y)))
         # darker with the depth (world y): strips of a growing shade (a multiplication of the colours by a grey bar: the fast
         # blit of pygame)
@@ -545,9 +642,12 @@ class View:
             light.set_clip(band)
             light.fill((0, 0, 0, 0))
             for i in np.nonzero(al)[0].tolist():
-                colour = (255, 236, 205, int(al[i])) if lit[idx[i]] else (0, 0, 0, int(al[i]))
+                colour = (*STRATA[self.style][2], int(al[i]) // 3) if lit[idx[i]] else (0, 0, 0, int(al[i]) // 2)
                 x0, x1, y0, y1 = xs[i], xs[i + 1] + 1, ys[i], ys[i + 1]
-                pygame.draw.polygon(light, colour, [(x0, y0), (x1, y1), (x1, y1 + band_h), (x0, y0 + band_h)])
+                # Shallow, chipped facets instead of vertical strips on steep slopes.
+                length = band_h * (0.32 + 0.06 * (idx[i] % 7))
+                pygame.draw.polygon(light, colour, [(x0, y0), (x1, y1),
+                                                     (x1, y1 + length * 0.5), (x0, y0 + length)])
             # cut the ground out
             mask.set_clip(band)
             mask.fill((0, 0, 0, 0))
@@ -564,7 +664,7 @@ class View:
                     layer.blit(mask, cut.topleft, cut, special_flags=pygame.BLEND_RGBA_MULT)
         layer.set_clip(None)
         lip = list(zip(sxs.tolist(), sy.tolist()))
-        pygame.draw.lines(layer, LOOKS[self.style]["lip"], False, lip,
+        pygame.draw.lines(layer, STRATA[self.style][2], False, lip,
                           max(1, int(round(2.2 * z + 0.6))))
         for rect, _, _ in chunks:
             surface.blit(layer, rect.topleft, rect)
@@ -575,7 +675,7 @@ class View:
         """The three colours (shadow, body, highlight) of every boulder of the terrain, made once."""
         got = self.boulder_cols.get(id(terrain))
         if got is None or got[0] is not terrain:
-            plain = LOOKS[self.style]["plain"]
+            plain = STRATA[self.style][1]
             cols = []
             for tone in terrain.boulder_tone.tolist():
                 base = tuple(int(v * (0.85 + 0.3 * tone)) for v in plain)
@@ -598,11 +698,19 @@ class View:
             rect = pygame.Rect(0, 0, int(rr * 2.2), max(2, int(rr * 1.5)))
             rect.midbottom = (int(px), int(gy + rr * 0.35))
             pygame.draw.ellipse(surface, shadow, rect.move(int(rr * 0.25), int(rr * 0.1)))
-            pygame.draw.ellipse(surface, base, rect)
-            hi = rect.inflate(-int(rect.width * 0.5), -int(rect.height * 0.5))
-            hi.topleft = (rect.left + int(rr * 0.3), rect.top + int(rr * 0.15))
-            if hi.width > 0 and hi.height > 0:
-                pygame.draw.ellipse(surface, light, hi)
+            # Keep each broken facet tied to the same rock as the camera moves.
+            x, y, w, h = rect
+            tone = float(terrain.boulder_tone[i])
+            tip = (x + w * (0.18 + 0.38 * tone), y + h * 0.08)
+            cap = (x + w * 0.76, y + h * (0.34 - tone * 0.3))
+            ridge = (x + w * (0.34 + 0.23 * tone), y + h * 0.55)
+            left, right = (x, y + h * 0.6), (x + w, y + h * 0.48)
+            pygame.draw.polygon(surface, shadow, [left, tip, cap, right, (x + w * 0.8, y + h),
+                                                   (x + w * 0.18, y + h * 0.9)])
+            pygame.draw.polygon(surface, base, [left, ridge, right, tip])
+            pygame.draw.polygon(surface, light, [left, tip, cap, ridge])
+            if rr > 5:
+                pygame.draw.line(surface, STRATA[self.style][2], left, tip)
 
     def _pads(self, surface, form, z, cam_x, cam_y):
         blink = 0.5 + 0.5 * math.sin(form.time * 5.0)
@@ -615,21 +723,37 @@ class View:
             gy = CY + (p["y"] - cam_y) * z
             if gy < -80 or gy > H + 80:
                 continue
-            plate = pygame.Rect(int(px - pw / 2), int(gy - max(1.0, 3 * z)), int(pw), max(2, int(7 * z)))
-            pygame.draw.rect(surface, (200, 205, 215), plate)
-            pygame.draw.rect(surface, (240, 245, 250), (plate.left, plate.top, plate.width, max(1, int(2 * z))))
-            stripe = max(2, int(10 * z))
-            for k in range(0, plate.width // stripe + 1, 2):
-                pygame.draw.rect(surface, (240, 190, 40), (plate.left + k * stripe, plate.top + max(1, int(2 * z)),
-                                                           min(stripe, plate.right - plate.left - k * stripe),
-                                                           max(1, plate.height - max(1, int(2 * z)))))
-            for side in (-1, 1):                                              # a beacon at each end
-                bx = px + side * (pw / 2 + 2 * z)
-                pygame.draw.line(surface, (180, 180, 190), (bx, gy), (bx, gy - 34 * z), max(1, int(2 * z)))
-                glow = (255, int(40 + 70 * blink), 40)
-                pygame.draw.circle(surface, glow, (int(bx), int(gy - 36 * z)), max(2, int(5 * z)))
-            lab = self._font(max(10, int(34 * z))).render(p["kind"].upper().replace("X", "×"), True, (255, 235, 140))
-            surface.blit(lab, lab.get_rect(midbottom=(int(px), int(gy - 42 * z))))
+            # The upper rail sits on the physical landing line. All supports extend down.
+            plate = pygame.Rect(round(px - pw / 2), round(gy), round(pw), round(30 * z))
+            if plate.size not in self.decks:
+                self.decks[plate.size] = pygame.transform.smoothscale(_deck(), plate.size)
+            surface.blit(self.decks[plate.size], plate)
+            landed = form.phase == "landed" and form.pad is p
+            beacon = (48, 255, 147) if landed else (255, 84, 30)
+            pulse = 1 if landed else blink
+            halo = _lamp(max(6, round((11 + 10 * pulse) * z)), beacon)
+            guide = _lamp(max(3, round(10 * z)), (20, 162, 224))
+            for side in (-1, 1):
+                bx = round(px + side * (pw / 2 + 2 * z))
+                by = round(gy - 30 * z)
+                pygame.draw.line(surface, (18, 30, 52), (bx, by), (bx, gy + 3 * z), max(2, round(5 * z)))
+                pygame.draw.line(surface, (184, 209, 240), (bx, by), (bx, gy), max(1, round(2 * z)))
+                pygame.draw.circle(surface, beacon, (bx, by), max(2, round(4 * z)))
+                surface.blit(halo, halo.get_rect(center=(bx, by)), special_flags=pygame.BLEND_ADD)
+                pygame.draw.circle(surface, (255, 255, 220), (bx, by), max(1, round(2 * z)))
+                # Chase lights point inwards. No extra light outside the safe width.
+                for j in range(3):
+                    x = round(px + side * pw * (0.42 - j * 0.115))
+                    if landed or int(form.time * 5) % 4 == j:
+                        surface.blit(guide, guide.get_rect(center=(x, plate.top)), special_flags=pygame.BLEND_ADD)
+                        pygame.draw.line(surface, (160, 255, 255), (x - 2, gy), (x + 2, gy), 2)
+            # At altitude the panel is too small. Float the label until it fits.
+            near = z >= 0.72
+            size = max(10, round((16 if near else 32) * z))
+            lab = self._font(size).render(p["kind"].replace("x", "×"), True, (255, 231, 125))
+            box = lab.get_rect(center=(round(px), round(gy + 13 * z if near else gy - 45 * z - size / 2)))
+            pygame.draw.rect(surface, (7, 13, 26), box.inflate(4, 0), border_radius=2)
+            surface.blit(lab, box)
 
 
 # ------------------------------------------------------------------ the HUD
@@ -652,8 +776,8 @@ def hud_layout(game, font, rows):
     return right_x - value_w - HUD_GAP - label_w, right_x, HUD_TOP
 
 
-def draw_hud(game, form):
-    """Fuel, altitude and speeds (green = a perfect landing, orange = a rough one, red = a crash), the end message."""
+def _instruments(game, form):
+    """Fuel, altitude and speeds while the ship is in flight."""
     from i18n import t
     surface, font = game.game_surface, game.font
     p = game.player
@@ -679,21 +803,26 @@ def draw_hud(game, form):
     y += 8
     surface.blit(label, (left_x, y))
     bar = pygame.Rect(left_x, y + label.get_height() + 4, right_x - left_x, 10)
-    pygame.draw.rect(surface, (30, 40, 60), bar)
-    fill = bar.copy()
-    fill.width = int(bar.width * max(0.0, min(1.0, form.fuel / form.fuel_max)))
-    pygame.draw.rect(surface, (255, 80, 60) if low else (90, 255, 120), fill)
-    pygame.draw.rect(surface, HUD_COLOR, bar, 1)
+    hud_display.meter(surface, bar, form.fuel / form.fuel_max,
+                      (255, 80, 60) if low else (90, 255, 120), HUD_COLOR)
     if form.fuel <= 0 and form.phase == "flying":
         announce.draw(game, surface, t("lander_empty"), "danger", "discreet", (BASE_WIDTH // 2, 96))
+
+
+def draw_hud(game, form):
+    """Replace flight readings with the landing report when the ship is down."""
+    from i18n import t
+    surface = game.game_surface
     msg = lander.message(form)
+    if msg is None or form.phase != "landed":
+        _instruments(game, form)
     if msg is not None:
         key, ctype = msg
         text = t(key)
-        announce.draw(game, surface, text, ctype, "major", (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 150))
+        announce.draw(game, surface, text, ctype, "major", (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 210))
         if form.phase == "landed":
             detail = t("lander_points").format(p=form.points, b=form.bonus, z=lander.PAD_BONUS[form.pad["kind"]])
-            announce.draw(game, surface, detail, "gain", "standard", (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 20))
+            announce.draw(game, surface, detail, "gain", "standard", (BASE_WIDTH // 2, BASE_HEIGHT // 2 - 85))
             if getattr(form, "refuel", 0):                  # (the endless level: the fuel won for the next one)
                 announce.draw(game, surface, t("lander_refuel").format(n=int(form.refuel)), "info", "standard",
-                              (BASE_WIDTH // 2, BASE_HEIGHT // 2 + 50))
+                              (BASE_WIDTH // 2, BASE_HEIGHT // 2 + 135))

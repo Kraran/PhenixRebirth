@@ -17,6 +17,8 @@ import fonts
 import hint_bar
 import i18n
 import menu_ui
+import menu_art
+import archive_art
 
 from settings import BASE_WIDTH
 from i18n import t
@@ -47,7 +49,7 @@ BIG = 96                                      # the card in the panel
 TIER_EDGE = {"bronze": (196, 120, 56), "silver": (200, 205, 215), "gold": (255, 210, 48)}
 DONE = (150, 220, 160)                        # unlocked, first step (no metal yet)
 BAR_BACK, BAR_FILL = (40, 42, 60), (120, 200, 255)
-STEP_OFF = (85, 88, 110)
+STEP_OFF = (144, 157, 184)
 TITLE_ON, TITLE_OFF = (255, 230, 160), (200, 200, 220)
 TEXT, TEXT_DIM = (200, 205, 228), (150, 150, 175)
 
@@ -216,6 +218,8 @@ def _summary(game, surface, y, data, cat):
     if n:
         pygame.draw.rect(surface, menu_ui.SEL_EDGE, (bar.x, bar.y, max(4, int(bar.w * n / total)), bar.h),
                          border_radius=5)
+    for step in range(1, total):
+        pygame.draw.rect(surface, menu_ui.PANEL_FILL, (bar.x + round(bar.w*step/total)-1, bar.y, 2, bar.h))
     tiers = data.get("tiers") or {}
     unlocked = data.get("unlocked") or {}
     counts = {k: sum(1 for aid in ids if tiers.get(aid) == k and aid in unlocked) for k in TIER_EDGE}
@@ -230,7 +234,10 @@ def _summary(game, surface, y, data, cat):
     x = 0
     y2 = y + count.get_height() + 12
     for colour, img in parts:
-        pygame.draw.circle(surface, colour, (x + 9, y2 + img.get_height() // 2), 9)
+        cy = y2 + img.get_height() // 2
+        pygame.draw.polygon(surface, colour, [(x+4, cy), (x+14, cy), (x+16, cy+12), (x+9, cy+9), (x+2, cy+12)])
+        pygame.draw.circle(surface, colour, (x+9, cy-3), 9)
+        pygame.draw.circle(surface, menu_ui.PANEL_FILL, (x+9, cy-3), 6, 2)
         surface.blit(img, (x + 26, y2))
         x += 26 + img.get_width() + gap
     surface.blit(sec, (x, y2))
@@ -290,8 +297,7 @@ def _steps(surface, x, y, w, aid, data):
     for i, (name, th) in enumerate(steps):
         reached = prog >= th
         colour = (TIER_EDGE.get(name, DONE) if reached else STEP_OFF)
-        pygame.draw.circle(surface, colour, (pos[i], bar.centery), 9)
-        pygame.draw.circle(surface, menu_ui.PANEL_FILL, (pos[i], bar.centery), 9, 2)
+        archive_art.diamond(surface, pos[i], bar.centery, colour, 11)
         label = small.render(t("ach_step_first") if name == "normal" else t("ach_tier_" + name), True, colour)
         num = small.render(fmt_num(th), True, colour)
         surface.blit(label, (pos[i] - label.get_width() // 2, bar.bottom + 12))
@@ -397,6 +403,10 @@ def draw_achievements_inner(game, surface):
     tc = getattr(game, "text_cache", None)
     hdr = (tc.get(game.medium_font, t("achievements"), menu_ui.TITLE)
            if tc else game._txt(game.medium_font, t("achievements"), menu_ui.TITLE))
+    surface.blit(menu_art.horizon(False), (0, 0))
+    menu_art.rule(surface, 14 + hdr.get_height() // 2, hdr.get_width())
+    menu_ui.panel(surface, pygame.Rect(34, 84, 760, 384), edge=(63, 117, 156))
+    menu_ui.panel(surface, pygame.Rect(34, 474, 760, 114), edge=(63, 117, 156))
     surface.blit(hdr, (BASE_WIDTH // 2 - hdr.get_width() // 2, 14))
     _tabs(game, surface)
 
@@ -404,7 +414,11 @@ def draw_achievements_inner(game, surface):
     i = selected(game)
     pygame.draw.rect(surface, menu_ui.SEL_EDGE, cell_rect(i).inflate(10, 10), 3, border_radius=13)
 
+    archive_art.corners(surface, cell_rect(i).inflate(14, 14), menu_ui.SEL_EDGE, 12)
     menu_ui.panel(surface, DETAIL)
+    inset = pygame.Rect(DETAIL.x+11, DETAIL.y+11, DETAIL.w-22, BIG+22)
+    menu_ui.panel(surface, inset, edge=(49, 88, 121), fill=(14, 32, 54), edge_w=1)
+    archive_art.corners(surface, pygame.Rect(DETAIL.x+19, DETAIL.y+17, BIG+10, BIG+10), menu_art.ICE)
     aid, kind = catalog(game)[i]
     surface.blit(_detail_layer(game, aid, kind, data), DETAIL.topleft)
 

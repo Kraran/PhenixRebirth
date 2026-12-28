@@ -34,7 +34,13 @@ import bestiary_art
 import videoclip
 import addon as mame_addon
 import menu_ui
+import extras_art
 import phobos_ui
+import adventure_art as art
+import dialogue_art as dialogue
+import outcome_art as outcome
+import archive_art as archive
+import menu_art
 from story_state import MISSIONS, SHOP, log_text   # noqa: F401  (re-exported for the tests)
 
 
@@ -59,7 +65,7 @@ LOG_REPLAY_ROWS = 4            # journal: scenes to watch again, shown at once (
 LOG_STORY_ROWS = 6             # journal: lines of what happened, shown at once (they scroll)
 MODE_COLORS = {"novice": (120, 200, 255), "normal": (140, 220, 160), "veteran": (255, 110, 100)}   # title of each mode card
 MAP_ROW_H, MAP_FOCUS_H = 44, 84    # a row of the map, and the row under the cursor with one line of blurb
-MAP_NOTE_LINE, MAP_NOTE_MAX = 24, 4  # the blurb under the cursor is written in up to four lines of this height
+MAP_NOTE_LINE, MAP_NOTE_MAX = 24, 9  # leave room for the long final bonus descriptions
 MAP_HEAD_H = 30                # a group heading of the map (story, hunts, BONUS)
 SHOP_WINDOW = 6                # workshop rows shown at once (the line under them describes a loot item)
 
@@ -300,6 +306,7 @@ class StoryHub:
         self.map_page = 0              # rows of the map shown at once (set when it is drawn)
         self.toast = ""
         self.toast_kind = "info"       # its colour type (announce.TOAST_COLOR)
+        self.report = None
         self._ships = {}               # small pictures (the paint shop)
         self._portraits = {}           # the hangar portraits, as on the ship select screen
         self._greyed = {}              # the same, dimmed (the hull that is not selected)
@@ -349,6 +356,7 @@ class StoryHub:
         self.vn_review = False         # the scene is answered already: shown again, nothing can change
         self.vn_return = "map"         # pane to go back to when it is over
         self.vn_phase = "ask"          # "ask": the text and the answers, then "react": what Lyra says to the answer given
+        self.vn_credit_delta = None
         self.vn_choice_wait = 0.0
         self.first_help_spec = None
         self.first_help_t = 0.0
@@ -821,8 +829,11 @@ class StoryHub:
         self.vn_phase = "end"
         self.vn_page = 0
         self.vn_t = self.VN_FADE
+        self.vn_credit_delta = None
         if not self.cheat_vn:
-            story_vn.tell_ending(self.state)             # (the gift is paid once)
+            previous = self.state.get("credits", 0)
+            if story_vn.tell_ending(self.state):        # the gift is paid once, up to the credit limit
+                self.vn_credit_delta = self.state.get("credits", 0) - previous
             self.save()
 
     def start_vn_ending(self, back_to="map"):
@@ -1108,6 +1119,7 @@ class StoryHub:
         self.shop_index = 0
         self.focus_next()                         # the map opens on the mission to fly next
         self.toast = ""
+        self.report = None
         story_feats.check(self.state)             # a save made before the Adventure page gets what it has earned
         self._maybe_act3()                        # Act 2 won and no hull chosen yet: the attack on Phobos
         self._maybe_vn()                          # the concert is over, the visual novel has not begun
@@ -1709,14 +1721,25 @@ class StoryHub:
 
     def _draw_first_help(self, surface, font, small):
         import help_screen
-        surface.fill((8, 10, 24))
-        _text(surface, font, t("story_m_sortie"), menu_ui.TITLE, 150, centerx=BASE_WIDTH // 2)
-        y = 290
-        for line in help_screen.help_lines("story_first_help"):
-            for wrapped in _wrap_nb(small, line, BASE_WIDTH - 160):
-                _text(surface, small, wrapped, menu_ui.TEXT, y, centerx=BASE_WIDTH // 2)
-                y += small.get_linesize() + 14
-            y += 20
+        if not hasattr(self, "_training_sky"):
+            self._training_sky = _night_sky()
+        surface.blit(self._training_sky, (0,0))
+        surface.blit(menu_art.horizon(False), (0,0))
+        cx = BASE_WIDTH//2
+        title = t("story_m_sortie")
+        menu_art.rule(surface, 138, font.size(title)[0])
+        _text(surface, font, title, menu_ui.TITLE, 138, centerx=cx)
+        lines = [_wrap_nb(small,line,948) for line in help_screen.help_lines("story_first_help")]
+        step = small.get_linesize()+10
+        height = sum(len(group)*step+24 for group in lines)
+        y = 356-height//2
+        for i,group in enumerate(lines):
+            panel = pygame.Rect(94,y,1092,len(group)*step+12)
+            menu_ui.panel(surface,panel,alpha=236)
+            menu_art.glyph(surface, "play" if i==0 else "options", 136, panel.centery, art.ICE)
+            for j,wrapped in enumerate(group):
+                _text(surface, small, wrapped, menu_ui.TEXT, panel.y+6+step//2+j*step, left=178)
+            y = panel.bottom+12
 
     def _launch_selected(self, body=None, planet=None, variant=None):
         mission = self._mission()
@@ -1838,6 +1861,7 @@ class StoryHub:
         """End of a mission: credits, penalty or fall (see story_state.record_result). `loot` is the item caught
         during the mission, `used` the items that were installed for it; `flawless`: no life was lost."""
         had_missile = ss.has_antimatter(self.state)
+        previous = int(self.state.get("credits", 0))
         res = ss.record_result(self.state, mission_id, score, cleared, kills, loot=loot, used=used, best_key=best_key,
                                records=records, pay=pay)
         if res["cleared"] and flawless and not self.cheating:
@@ -1897,6 +1921,9 @@ class StoryHub:
             self.toast += "   " + t("story_item_found").format(name=t("item_%s_name" % res["loot"]))
             if self.toast_kind != "danger":
                 self.toast_kind = "gain"
+        mission = ss.mission_by_id(mission_id) or {}
+        self.report = outcome.Report(mission.get("title","story"), max(0,int(score or 0)), previous,
+                                      int(self.state.get("credits",0)), res, self.toast)
         self.pane = "map"
         self.save()
         if res["fallen"]:
@@ -2062,9 +2089,11 @@ class StoryHub:
         and, on the last page of the question, the answers (once the text is complete; the one given is lit when the
         scene is watched again)."""
         sc = story_vn.scene(self.vn_id)
-        surface.blit(self._intro_picture(sc["image"]) if sc else _night_sky(), (0, 0))
         if sc is None:
+            surface.blit(_night_sky(), (0, 0))
             return
+        image = self._intro_picture(sc["image"])
+        surface.blit(dialogue.stage(image, sc["image"]), (0, 0))
         body = getattr(self, "_body", None) or small
         right = sc.get("panel") == "right"
         base = self.VN_PANEL_RIGHT if right else self.VN_PANEL
@@ -2090,32 +2119,55 @@ class StoryHub:
                 height += 22 + sum(12 + 32 * len(a) + 8 for _k, a in answers)
             if top + height <= BASE_HEIGHT - 16:
                 break
+        # Leave space for the controls even with a long translation.
+        line_gap, answer_gap = 34, 32
+        if top + height > 668:
+            excess = top + height - 668
+            count = n_lines + sum(len(lines) for _, lines in answers)
+            squeeze = (excess + count - 1) // max(1, count)
+            line_gap -= squeeze
+            answer_gap -= squeeze
+            text_h -= squeeze*n_lines
+            height -= squeeze*count
         r = pygame.Rect(px, top, width, height)
-        phobos_ui.holo(surface, r, glass=242)           # (more solid than a card: the text is long and the picture behind is bright)
-        head = t("story_vn_end_t_" + story_vn.ending_id(self._vn_ending_state())) if self.vn_phase == "end" else t(sc["speaker"])
-        _text(surface, medium, head, phobos_ui.GOLD, r.y + 36, left=x)
-        pygame.draw.line(surface, phobos_ui.HOLO_EDGE, (x, r.y + 66), (r.right - 28, r.y + 66), 1)
-        shown = self.vn_typed()                                  # the text, typed
+        phobos_ui.holo(surface, r, glass=242)
+        ending = self._vn_ending_state() if self.vn_phase == "end" else None
+        eid = story_vn.ending_id(ending) if ending else None
+        head = t("story_vn_end_t_" + eid) if eid else t(sc["speaker"])
+        if eid:
+            gift = self.vn_credit_delta if self.vn_ready() else None
+            outcome.ending(surface, r, eid, self.anim_t, gift, story_vn.ending_sale(ending))
+        shown = self.vn_typed()
+        total = len(self.vn_pages())
+        fraction = min(1, shown / max(1,story_vn.page_length(self._vn_page())))
+        title_ink = outcome.ROUTES[eid][0] if eid else phobos_ui.GOLD
+        dialogue.header(surface, r, image, sc["image"], _render(medium,head,title_ink),
+                        self.vn_page, total, (self.vn_page+fraction)/max(1,total), self.vn_phase == "end")
         y = r.y + 100
         taken = 0
-        for i, (narration, lines) in enumerate(paras):
+        for narration, lines in paras:
+            first_y = y
             for line in lines:
                 if taken < shown:
+                    pygame.draw.line(surface, dialogue.STEEL if narration else art.GOLD,
+                                     (x-13,y-10 if y == first_y else y-line_gap+10), (x-13,y+10), 3)
                     _text(surface, body, line[:max(0, shown - taken)],
                           self.VN_NARRATION if narration else (232, 232, 245), y, left=x)
                 taken += len(line) + 1
-                y += 34
+                y += line_gap
             y += self.VN_GAP
         if asking and self.vn_ready():                           # the answers, once the text is complete
             y = r.y + 100 + text_h + 22
-            for k, lines in answers:
-                h = 12 + 32 * len(lines)
+            for pos, (k, lines) in enumerate(answers, 1):
+                h = 12 + answer_gap * len(lines)
                 focus = k == self.vn_index
-                if focus:
-                    phobos_ui.lit(surface, pygame.Rect(x - 12, y - 18, w + 24, h))
-                col = menu_ui.TEXT_SEL if focus else menu_ui.TEXT
+                row = pygame.Rect(x-15, y-(12+answer_gap)//2, w+30, h)
+                dialogue.choice(surface, row, pos, focus, self.vn_review)
+                col = dialogue.MINT if focus and self.vn_review else menu_ui.TEXT_SEL if focus else menu_ui.TEXT
                 for j, line in enumerate(lines):
-                    _text(surface, body, line, col, y + 32 * j, left=x + 4)
+                    # The leading number counted in wrapping is now in the badge.
+                    words = line.removeprefix(f"{pos}. ") if not j else line
+                    _text(surface, body, words, col, y + answer_gap*j, left=x+29)
                 y += h + 8
         fade = 1.0 - min(1.0, self.vn_t / self.VN_FADE)
         if fade > 0:
@@ -2134,17 +2186,14 @@ class StoryHub:
         if img is not None:
             surface.blit(img, ((BASE_WIDTH - img.get_width()) // 2, (BASE_HEIGHT - img.get_height()) // 2))
         film = ss.FILMS.get(self.film_id) or {}
-        if self.film_wait and not self.film_closing and (pygame.time.get_ticks() // 600) % 2 == 0:
+        if self.film_waiting():
             prompt = _render(medium, t("story_film_press"), (255, 225, 140))
-            surface.blit(prompt, (BASE_WIDTH // 2 - prompt.get_width() // 2, BASE_HEIGHT - 64))
+            pulse = .9 + .1*math.sin(self.film_wait_t*3)
+            dialogue.film_caption(surface, prompt, BASE_HEIGHT-53, pulse, prompt=True)
         if film.get("title") and not film.get("quiet") and self.film_t < self.FILM_TITLE_SEC:
             fade = min(1.0, self.film_t / 0.6, (self.FILM_TITLE_SEC - self.film_t) / 0.8)
-            title = _render(medium, t(film["title"]), (255, 225, 140)).copy()      # (the cached one stays opaque)
-            band = pygame.Surface((BASE_WIDTH, title.get_height() + 24), pygame.SRCALPHA)
-            band.fill((0, 0, 0, int(150 * fade)))
-            title.set_alpha(int(255 * fade))
-            surface.blit(band, (0, 24))
-            surface.blit(title, (BASE_WIDTH // 2 - title.get_width() // 2, 36))
+            title = _render(medium, t(film["title"]), (255, 225, 140))
+            dialogue.film_caption(surface, title, 54, fade)
 
     TAB_KEYS = {"bestiary": "story_tab_best", "log": "story_tab_log", "hangar": "story_tab_hangar",
                 "map": "story_tab_map", "extras": "story_extras"}
@@ -2415,7 +2464,8 @@ class StoryHub:
 
     def _draw_intro(self, surface, font, small):
         pic, _key = self.intro_slides[self.intro_index]
-        surface.blit(self._intro_backdrop(pic), (0, 0))
+        backdrop = self._intro_backdrop(pic)
+        surface.blit(backdrop, (0, 0))
         cx = BASE_WIDTH // 2
 
         block, height = self._intro_block(font)
@@ -2424,6 +2474,19 @@ class StoryHub:
             self._voice_curve = self._make_voice_curve(self._intro_key, self._intro_spans.get(self._intro_key) or {},
                                                        height)
         top = self._intro_top(height)
+        dialogue.light_scene(surface, backdrop, top, INTRO_TEXT_W+120)
+        if self.scene_id:
+            scene = ss.scene_of(self.scene_id) or {}
+            title = t(scene["title"]) if scene.get("title") else ""
+            progress = self.intro_pos/max(1,self._intro_limit)
+            if self.scene_id in (ss.EPILOGUE, ss.ENDING_MISSION):
+                outcome.finale(surface, title, top, progress, self.anim_t, self.scene_id == ss.ENDING_MISSION)
+            else:
+                art.briefing(surface, self.anim_t, progress, title, top)
+        else:
+            art.briefing(surface, self.anim_t, self.intro_pos/max(1,self._intro_limit), "", top)
+        if pic in dialogue.PORTRAITS:
+            dialogue.identity(surface, self._intro_picture(pic), pic, 85, 178, 104)
         self._draw_intro_text(surface, block, top, cx - INTRO_TEXT_W // 2)
 
         # the help bar (hint_bar, drawn by the game) lights "A" when the text is over
@@ -2478,9 +2541,10 @@ class StoryHub:
                 phobos_ui.lit(surface, r)
             else:
                 phobos_ui.plate(surface, r)
+            archive.slot(surface, r, info, on_card)
             _text(surface, medium, str(i + 1), phobos_ui.GOLD if (on_card or status == "missing") else phobos_ui.COPPER,
-                  r.centery, left=r.x + 28)
-            tx = r.x + 84
+                  r.centery, centerx=r.x + 52)
+            tx = r.x + 118
             if status == "missing":
                 _text(surface, small, t("story_slot_empty"), (140, 140, 160), r.centery, left=tx)
             elif status == "damaged":
@@ -2496,7 +2560,7 @@ class StoryHub:
                                                    info.get("date") or "",
                                                    t("story_mode_" + str(info.get("mode", "normal")))) if p)
                     col = (170, 175, 195)
-                _text(surface, small, line, col, r.y + 86, left=tx)
+                _text_fit(surface, small, line, col, r.y + 86, tx, r.right - tx - 345)
             if status != "missing":
                 b = pygame.Rect(r.right - 230, r.centery - 26, 206, 52)
                 bf = focus and self.col == 1
@@ -2507,7 +2571,12 @@ class StoryHub:
                 _text(surface, small, t("story_slot_delete"), (255, 230, 140) if bf else (150, 155, 175),
                       b.centery, centerx=b.centerx)
             y += h + gap
-        if self.msg:
+        if self.msg and self.report and self.report.result["fallen"] and self.msg == self.report.toast:
+            bar = menu_ui.panel(surface, (x, y-6, card_w, 44), edge=outcome.RED)
+            art.label(surface, small, self.msg, outcome.RED, bar.centerx-121, bar.centery, card_w-280)
+            art.label(surface, small, f"{self.report.score:,} PTS".replace(",", " "), art.GOLD,
+                      bar.right-129, bar.centery, 230)
+        elif self.msg:
             self._caption(surface, small, self.msg, (255, 220, 120), y + 20)
 
     def _draw_gate_delete(self, surface, font, medium, small):
@@ -2682,16 +2751,20 @@ class StoryHub:
         under a line that says what to do next."""
         box = pygame.Rect(80, 78, BASE_WIDTH - 160, BASE_HEIGHT - 168)
         phobos_ui.plate(surface, box, hazard=True)
+        art.console(surface, box)
         head_col = phobos_ui.HOLO_TEXT
         arrow_col = (255, 190, 110)
         ax = box.right - 22
         nxt = ss.next_mission(self.state, self.missions())
         if nxt is not None:
+            archive.diamond(surface, box.x + 43, box.y + 34, art.GOLD, 11)
             _text_fit(surface, small, t("story_log_goal").format(name=t(nxt["title"])), (255, 230, 140), box.y + 34,
-                      box.x + 36, box.w - 72)
+                      box.x + 68, box.w - 104)
         # zone 1: the scenes to watch again
         _text_fit(surface, small, t("story_log_head_scenes"), head_col, box.y + 76, box.x + 36, 400, scale=0.8)
         replay = self.replay_entries()
+        if 0 <= self.log_cursor < len(replay):
+            archive.preview(surface, replay[self.log_cursor], self.state.get("mode"), box.right - 275, box.y + 92)
         step = 34
         first = max(0, min(self.log_cursor - 1, len(replay) - LOG_REPLAY_ROWS))
         y = box.y + 104
@@ -2699,9 +2772,11 @@ class StoryHub:
             entry = replay[i]
             focus = i == self.log_cursor
             if focus:
-                phobos_ui.lit(surface, pygame.Rect(box.x + 20, y - step // 2, box.w - 40, step))
+                phobos_ui.lit(surface, pygame.Rect(box.x + 20, y - step // 2, box.w - 320, step))
+            x = box.x + 42
+            pygame.draw.polygon(surface, art.GOLD if focus else art.ICE, [(x-5, y-7), (x+6, y), (x-5, y+7)])
             text = t("story_log_intro") if entry.get("intro") else log_text(entry, t)
-            _text_fit(surface, small, text, (255, 230, 140) if focus else (255, 190, 90), y, box.x + 36, box.w - 110)
+            _text_fit(surface, small, text, (255, 230, 140) if focus else (255, 190, 90), y, box.x + 66, box.w - 382)
             y += step
         zone2 = box.y + 104 + LOG_REPLAY_ROWS * step
         if first > 0:
@@ -2727,7 +2802,13 @@ class StoryHub:
             else:
                 text = log_text(entry, t)
                 col = phobos_ui.CRT_TEXT
-            _text_fit(surface, small, text, col, y, box.x + 40 + indent, box.w - 110 - indent)
+            x = box.x + 43
+            if i > start:
+                pygame.draw.line(surface, (28, 96, 96), (x, y-step+8), (x, y-8), 2)
+            archive.diamond(surface, x, y, col, 5 if indent else 9)
+            if indent:
+                pygame.draw.line(surface, col, (x+9, y), (x+54, y))
+            _text_fit(surface, small, text, col, y, box.x + 66 + indent, box.w - 122 - indent)
             y += step
         if start > 0:
             pygame.draw.polygon(surface, arrow_col, [(ax - 7, zone2 + 46), (ax + 7, zone2 + 46), (ax, zone2 + 36)])
@@ -2763,7 +2844,9 @@ class StoryHub:
             chosen = i == self.extras_index
             y = top + i * step
             box = pygame.Rect(cx - width // 2, y, width, step - gap)
-            phobos_ui.holo(surface, box, chosen)                    # a holographic sign, the chosen one lit in gold
+            phobos_ui.holo(surface, box, chosen, glass=204)
+            extras_art.badge(surface, door, box.x-43, box.centery, chosen)
+            pygame.draw.line(surface, art.GOLD if chosen else art.ICE, (box.x-19, box.centery), (box.x, box.centery), 2)
             head = t(DOOR_TITLES.get(door, door))
             _text(surface, medium, head, (255, 230, 120) if chosen else phobos_ui.HOLO_TEXT, y + head_dy, left=box.x + 40)
             body = self._extras_body(len(doors))
@@ -2778,6 +2861,7 @@ class StoryHub:
         entries = ss.bestiary_entries(self.state)
         if not entries:
             phobos_ui.crt(surface, box.inflate(-24, -34))
+            archive.scan(surface, pygame.Rect(box.centerx-258, box.centery-227, 516, 190), self.anim_t)
             _text(surface, font, t("story_best_empty"), phobos_ui.CRT_TEXT, box.centery, centerx=box.centerx)
             return
         self.best_index = max(0, min(len(entries) - 1, self.best_index))
@@ -2791,7 +2875,8 @@ class StoryHub:
             if focus:
                 phobos_ui.phosphor(surface, row.inflate(0, -6))                         # negative: dark letters on phosphor
             col = phobos_ui.CRT_BG if focus else phobos_ui.CRT_DIM
-            _text_fit(surface, small, t(entry["name"]), col, y, row.x + 22, list_w - 44, scale=0.8)
+            archive.row_icon(surface, row, entry, count, focus)
+            _text_fit(surface, small, t(entry["name"]), col, y - 5, row.x + 50, list_w - 64, scale=0.8)
             y += 56
 
         entry, count = entries[self.best_index]
@@ -2803,8 +2888,7 @@ class StoryHub:
 
         # picture: 1 kill = small, 3 = twice as big, 5 = animated
         frame = pygame.Rect(panel.x, panel.y, panel.w, 190)
-        _fill(surface, (1, 8, 7), frame, 4, alpha=235)
-        pygame.draw.rect(surface, phobos_ui.CRT_DIM, frame, 2, border_radius=4)
+        archive.scan(surface, frame, self.anim_t, entry.get("boss"))
         img = self.bestiary_picture(entry["id"], count)
         surface.blit(img, (frame.centerx - img.get_width() // 2, frame.centery - img.get_height() // 2))
 
@@ -2816,15 +2900,20 @@ class StoryHub:
                       panel.x + 10, panel.w - 20)
         _text(surface, small, t("story_best_count").format(n=count), phobos_ui.CRT_DIM, frame.bottom + 68, centerx=cx)
         line_y = frame.bottom + 108
+        if not tiers["text"]:
+            archive.next_tier(surface, small, cx, frame.bottom + 146, count, entry.get("boss"))
         if tiers["text"]:
             body = getattr(self, "_body", None) or small
             for line in _wrap(body, t(entry["text"]), panel.w - 60):
                 _text(surface, body, line, phobos_ui.CRT_TEXT, line_y, centerx=cx)
                 line_y += 34
         if tiers["bonus"]:
-            _text(surface, small, t("story_best_bonus_boss" if entry.get("boss") else "story_best_bonus").format(
-                      pts=ss.bestiary_bonus(entry["id"])), (255, 215, 90),
-                  panel.bottom - 8, centerx=cx)
+            pygame.draw.rect(surface, (46, 37, 17), (panel.x, panel.bottom - 25, panel.w, 34), border_radius=6)
+            archive.corners(surface, pygame.Rect(panel.x, panel.bottom - 25, panel.w, 34), art.GOLD, 8)
+            bonus = t("story_best_bonus_boss" if entry.get("boss") else "story_best_bonus").format(
+                pts=ss.bestiary_bonus(entry["id"]))
+            width = min(small.size(bonus)[0], panel.w - 32)
+            _text_fit(surface, small, bonus, (255, 215, 90), panel.bottom - 8, cx - width // 2, width)
 
     def _ship_name(self):
         slot = ss.selected_slot(self.state) or {}
@@ -2838,6 +2927,8 @@ class StoryHub:
                         right=BASE_WIDTH - 56, max_w=330)
         box = pygame.Rect(70, 78, BASE_WIDTH - 140, BASE_HEIGHT - 168)
         phobos_ui.plate(surface, box, hazard=True)
+        art.console(surface, box)
+        box = pygame.Rect(box.x,box.y,762,box.h)
         act = int(self.state.get("act") or 1)
         chapter = "story_ch1" if self.cheat_unlock or act < 2 else ("story_ch2" if act == 2 else "story_ch3")
         acts = [] if self.cheat_unlock else ss.shown_acts(self.state)
@@ -2866,7 +2957,7 @@ class StoryHub:
         focus_h = MAP_FOCUS_H
         if missions:                                       # the row under the cursor grows with the lines of its blurb
             note, _col = self._map_note(missions[focus_i])
-            focus_h = MAP_ROW_H + 16 + MAP_NOTE_LINE * len(self._map_note_lines(note, box.w - 32 - 72))
+            focus_h = MAP_ROW_H + 16 + MAP_NOTE_LINE * len(self._map_note_lines(note, box.w - 32 - 80))
         first = 0
         while first < focus_e and sum(height(e) + 4 for e in entries[first:focus_e]) + focus_h + 4 > room:
             first += 1
@@ -2877,7 +2968,7 @@ class StoryHub:
         for kind, ref in entries[first:]:
             if kind in ("head", "act"):
                 if y + MAP_HEAD_H > low:
-                    _text(surface, small, "v", (180, 180, 200), low - 12, right=box.right - 20)
+                    _text(surface, small, "v", (180, 180, 200), low - 12, right=box.right + 1)
                     break
                 if kind == "act":
                     _text_fit(surface, small, t("story_ch" + str(ref)), (255, 170, 80), y + MAP_HEAD_H // 2 + 2,
@@ -2889,7 +2980,7 @@ class StoryHub:
                 continue
             i, mission = ref, missions[ref]
             if y + (focus_h if i == focus_i else MAP_ROW_H) > low:
-                _text(surface, small, "v", (180, 180, 200), low - 12, right=box.right - 20)
+                _text(surface, small, "v", (180, 180, 200), low - 12, right=box.right + 1)
                 break
             self.map_page += 1
             open_ = self.mission_open(mission)
@@ -2900,8 +2991,10 @@ class StoryHub:
             row = pygame.Rect(box.x + 16, y, box.w - 32, focus_h if focus else MAP_ROW_H)
             if focus:
                 phobos_ui.lit(surface, row)
+            elif i % 2:
+                menu_ui.panel(surface,row,edge=None,fill=(22,51,80),alpha=100)
             if not open_:
-                col = (110, 110, 120)
+                col = (203,205,216) if focus else (146,166,190)
                 state = t("story_locked")
             elif done:
                 col = (110, 225, 205) if not focus else (170, 250, 235)
@@ -2919,12 +3012,34 @@ class StoryHub:
             level = ss.mission_level(self.state, mission)
             if open_ and level is not None:
                 name += "   " + t("story_level").format(n=level)
-            _text(surface, small, name, col, cy, left=row.x + 24)
-            _text(surface, small, state, col, cy, right=row.right - 24)
+            status = "lock" if not open_ else "done" if done else "play"
+            art.mark(surface,row.x+25,cy,status,col)
+            width = row.w - small.size(state)[0] - 88
+            compact = small.size(name)[0]*.78 > width
+            if compact:
+                width = row.w - 72
+            _text_fit(surface, small, name, col, cy, row.x + 48, width)
+            if not compact:
+                _text(surface, small, state, col, cy, right=row.right - 24)
             if focus:
+                waves = ss.mission_waves(mission)
+                detail = state
+                if open_ and not compact:
+                    if mission.get("target") and mission.get("asteroids"):
+                        detail = t("map_target").format(n=mission["target"])
+                    elif mission.get("sw_levels"):
+                        detail = t("map_levels").format(n=len(mission["sw_levels"]))
+                    elif waves:
+                        detail = t("map_waves").format(n=len(waves))
+                    elif mission.get("hunt"):
+                        detail = t("story_log_kills").format(n=ss.mission_total_kills(self.state, mission["id"]))
+                if self.report and self.toast and self.report.toast == self.toast:
+                    outcome.report(surface, self.report, self.anim_t, ss.CREDITS_MAX)
+                else:
+                    art.plot(surface, mission, i, len(missions), name, detail, status, self.anim_t)
                 note, note_col = self._map_note(mission)       # what opens it, in place of its blurb, or its blurb
-                for j, line in enumerate(self._map_note_lines(note, row.w - 72)):
-                    _text(surface, self._note_font(), line, note_col, cy + 36 + MAP_NOTE_LINE * j, left=row.x + 36)
+                for j, line in enumerate(self._map_note_lines(note, row.w - 80)):
+                    _text(surface, self._note_font(), line, note_col, cy + 36 + MAP_NOTE_LINE * j, left=row.x + 48)
             y += row.h + 4
         if self.toast:
             self._draw_toast(surface, medium, small, box)
@@ -2934,7 +3049,7 @@ class StoryHub:
         before = None if self.mission_open(mission) else ss.unlock_hint(self.state, mission)
         if before is not None:
             return t("story_unlock_after").format(name=t(before["title"])), (225, 185, 120)
-        return mission_blurb(mission), (170, 175, 195)
+        return mission_blurb(mission), (214, 225, 238)
 
     @staticmethod
     def _note_font():
@@ -2942,7 +3057,7 @@ class StoryHub:
         return fonts.body(20)
 
     def _map_note_lines(self, text, width):
-        """The note in the lines it needs (three at the most), measured once per text, language and width."""
+        """Wrap each note once per language and available width."""
         cache = self.__dict__.setdefault("_note_wrap", {})
         key = (text, width, get_lang())
         lines = cache.get(key)
@@ -2999,19 +3114,20 @@ class StoryHub:
             r = pygame.Rect(x0 + i * (slot_w + gap), y0, slot_w, slot_h)
             owned = bool(sl.get("owned"))
             chosen = i == sel
-            phobos_ui.holo(surface, r, owned and chosen)        # the chosen hull is lit in gold
+            phobos_ui.holo(surface, r, owned and chosen, glass=193)        # the chosen hull is lit in gold
             key = self._hull_key(sl)
             img = (self._portraits if chosen else self._greyed).get(key)
             if owned and img is not None:
+                art.dock(surface, r, chosen, self.anim_t)
                 bob = int(math.sin(self.anim_t * 3.2) * 4) if chosen else 0
-                surface.blit(img, (r.centerx - img.get_width() // 2, r.y + 10 + bob))
+                surface.blit(img, (r.centerx - img.get_width() // 2, r.y + 4 + bob))
                 if chosen and ss.has_coating(self.state):
-                    self._draw_coating_sheen(surface, key, img, r.centerx - img.get_width() // 2, r.y + 10 + bob)
+                    self._draw_coating_sheen(surface, key, img, r.centerx - img.get_width() // 2, r.y + 4 + bob)
                 if chosen:
-                    self._draw_hangar_modules(surface, sl, r.centerx, r.y + 10 + bob + img.get_height() / 2)
+                    self._draw_hangar_modules(surface, sl, r.centerx, r.y + 4 + bob + img.get_height() / 2)
                 label = t("ship_shield") if sl.get("id") == "shield" else t("ship_phoenix")
                 col = (255, 230, 120) if chosen else phobos_ui.HOLO_TEXT
-                _text(surface, small, label, col, r.bottom - 20, centerx=r.centerx)
+                _text(surface, small, label, col, r.bottom - 17, centerx=r.centerx)
             elif sl.get("destroyed"):
                 # Act 3: the hull lost in the attack on Phobos, dimmed and crossed out
                 dim = self._greyed.get(key)
@@ -3146,8 +3262,8 @@ class StoryHub:
         x = (BASE_WIDTH - (w * len(cells) + gap * (len(cells) - 1))) // 2
         for i, (lab, val) in enumerate(cells):
             r = pygame.Rect(x + i * (w + gap), y, w, 76)
-            phobos_ui.plate(surface, r, rivets=False)
-            col = (110, 115, 135) if (i == 2 and not dome and not phenix) else (220, 220, 235)
+            menu_ui.panel(surface,r,edge_w=1,alpha=238)
+            col = (153, 170, 193) if (i == 2 and not dome and not phenix) else (220, 220, 235)
             if not owned:
                 val = "—"
             _text(surface, small, lab, phobos_ui.HOLO_TEXT, r.y + 20, centerx=r.centerx)
@@ -3176,6 +3292,7 @@ class StoryHub:
                 phobos_ui.lit(surface, r)
             else:
                 phobos_ui.plate(surface, r, rivets=False, alpha=205)
+            art.dock(surface,r,focus,self.anim_t)
             img = self._ships.get(hull + "_" + tint)
             if img is not None:
                 surface.blit(img, (r.centerx - img.get_width() // 2, r.y + 24))
@@ -3185,6 +3302,7 @@ class StoryHub:
     def _draw_shop(self, surface, small):
         box = pygame.Rect(70, 312, BASE_WIDTH - 140, 324)
         phobos_ui.plate(surface, box, hazard=True)
+        art.console(surface,box)
         if self.paint_mode:
             self._draw_paint(surface, small, box)
             return
@@ -3212,7 +3330,9 @@ class StoryHub:
             row = pygame.Rect(box.x + 16, y, box.w - 32, 38)
             if focus:
                 phobos_ui.lit(surface, row)
-            col = (100, 100, 110) if locked else ((255, 230, 140) if focus else (200, 200, 210))
+            elif i % 2:
+                menu_ui.panel(surface,row,edge=None,fill=(22,51,80),alpha=120)
+            col = (255,234,170) if focus else (146,162,183) if locked else menu_ui.TEXT
             extra = self._shop_extra(sid, cost, locked)
             if item:
                 pic = loot.shop_frame(item, self.anim_t, 34)          # it turns, like when it falls in a mission
@@ -3239,13 +3359,23 @@ class StoryHub:
                 elif sid == ss.COATING_ROW:
                     self._draw_coating_icon(surface, row.x + 50, row.centery, dim=locked)
                     left = row.x + 80
+                elif sid != "missile_launcher":
+                    art.upgrade(surface,sid,row.x+47,row.centery,col if locked or focus else art.ICE)
+                    left = row.x + 80
                 _text(surface, small, name, col, row.centery, left=left)
                 if sid in ss.MISSILE_ROWS or sid == ss.COATING_ROW:
                     perm = sid != "missile_ammo"
                     _text(surface, small, t("story_item_permanent" if perm else "story_item_consumable"),
                           col if locked else ((130, 220, 150) if perm else (235, 175, 110)),
                           row.centery, right=row.right - 180)
-            _text(surface, small, extra, col, row.centery, right=row.right - 24)
+            price_col = col
+            if extra == f"{cost} PTS" and not locked:
+                price_col = art.MINT if cost <= self.state.get("credits",0) else (255,149,115)
+                if focus and not item and sid not in ss.MISSILE_ROWS and sid not in ss.MODULE_ROWS and sid != ss.COATING_ROW:
+                    balance = int(self.state.get("credits",0))
+                    art.label(surface,small,f"{balance} − {cost} = {balance-cost} PTS",
+                              price_col,box.centerx,box.bottom-22,box.w-80)
+            _text(surface, small, extra, price_col, row.centery, right=row.right - 24)
             y += 40
         # there are more rows than the window shows: an arrow on the right edge says where
         ax = box.right - 14

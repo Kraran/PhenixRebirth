@@ -34,6 +34,7 @@ import math
 import random
 
 import pygame
+import combat_fx
 
 import invaders
 from errlog import log_exc
@@ -429,7 +430,7 @@ class AsteroidFormation:
             elif p.kind == "fire":
                 _add_glow(surface, (255, 170, 60), (p.x, p.y), max(4, int(p.size * 7 * a + 4)))
             elif p.kind == "spark":
-                pygame.draw.line(surface, (255, int(220 * a), int(120 * a)), (p.x, p.y), (p.x - p.vx * 0.04, p.y - p.vy * 0.04), 2)
+                combat_fx.ember(surface, p.x, p.y, p.vx, p.vy, 3, (255, 198, 85), a)
             elif p.kind == "flash":
                 k = 1.0 - a
                 _add_glow(surface, (255, 150, 40), (p.x, p.y), int(p.size * 2 * (1.0 + 1.2 * k)))
@@ -439,10 +440,7 @@ class AsteroidFormation:
             sp = math.hypot(b.vx, b.vy) or 1.0
             ux, uy = b.vx / sp, b.vy / sp
             if b.mine:
-                mid = tuple(min(255, (c + 255) // 2) for c in self.tip)
-                for length, width, col in ((22, 6, self.tip), (16, 3, mid)):
-                    pygame.draw.line(surface, col, (b.x - ux * length, b.y - uy * length), (b.x, b.y), width)
-                _add_glow(surface, (255, 240, 200), (b.x, b.y), 22)
+                combat_fx.lance(surface, b.x, b.y, self.tip, ux, uy, 22)
             else:
                 _add_glow(surface, (255, 60, 40), (b.x, b.y), 26)
                 pygame.draw.circle(surface, (255, 200, 180), (int(b.x), int(b.y)), 4)
@@ -461,6 +459,9 @@ _RINGS = None             # [x, y] -> the radius of the smallest circle that cov
 def warm_glows(radius=640):
     """Draw the ring map once (about 0.1 s), at start-up rather than at the first blast."""
     _ring_map(radius)
+    if not _fire_buffers:
+        for slot, width in ((True, 896), (False, 1280)):
+            _fire_buffers[slot] = None, pygame.Surface((width, 720))
 
 
 def _ring_map(r):
@@ -482,7 +483,7 @@ def _ring_map(r):
     return _RINGS, _RING_R
 
 
-def _glow_part(color, size, part):
+def _glow_part(color, size, part, layers=(), target=None):
     """The pixels of the light (`color`, `size`) within `part` (a rect of the light's own picture): exactly those its
     circles would have drawn there."""
     import numpy as np
@@ -490,13 +491,73 @@ def _glow_part(color, size, part):
     rings, big = _ring_map(r)
     x0, y0 = big - r + part.x, big - r + part.y
     crop = rings[x0:x0 + part.w, y0:y0 + part.h]
-    lut = np.zeros((big + 1, 3), np.uint8)             # (the rings beyond r stay black: no circle drew them)
-    i = np.arange(1, r + 1, dtype=np.float64)
-    k = (1.0 - i / r) ** 2
-    lut[1:r + 1] = (np.array(color, np.float64)[None, :] * k[:, None]).astype(np.int64)
-    pic = pygame.Surface((part.w, part.h))
-    pygame.surfarray.blit_array(pic, lut[crop])
+    # Sum the concentric lights before expanding the radial profile. Round each
+    # channel first to reproduce the successive saturating SDL additions.
+    lut = np.zeros((big + 1, 3), np.uint16)
+    for rgb, radius in ((color, r), *layers):
+        i = np.arange(1, radius + 1, dtype=np.float64)
+        k = (1.0 - i / radius) ** 2
+        lut[1:radius + 1] += (np.asarray(rgb) * k[:, None]).astype(np.uint16)
+    lut = np.minimum(lut, 255).astype(np.uint8)
+    pic = target if target is not None else pygame.Surface(part.size)
+    # Map whole pixels in one pass, avoiding a temporary RGB triplet per screen pixel.
+    packed = pygame.surfarray.map_array(pic, lut)
+    pixels = pygame.surfarray.pixels2d(pic)
+    # SDL circles mirror around (r-.5, r-.5). Map one quadrant for centred
+    # flashes and copy its visible reflections, including odd-sized black edges.
+    cx, cy = r - part.x, r - part.y
+    if 0 < cx < part.w and 0 < cy < part.h:
+        w, h = max(cx, part.w-cx), max(cy, part.h-cy)
+        quadrant = packed[rings[big:big+w, big:big+h].T].T
+        pixels[:cx, :cy] = quadrant[:cx, :cy][::-1, ::-1]
+        pixels[cx:, :cy] = quadrant[:part.w-cx, :cy][:, ::-1]
+        pixels[:cx, cy:] = quadrant[:cx, :part.h-cy][::-1, :]
+        pixels[cx:, cy:] = quadrant[:part.w-cx, :part.h-cy]
+    else:
+        pixels.T[:] = packed[crop.T]
+    del pixels
     return pic
+
+
+# A simultaneous pair of blasts can share its light and flash even at different
+# positions. Keep just the last visible patch of each, never a sequence of frames.
+_fire_buffers = {}
+
+
+def add_fireball(surface, pos, lights):
+    """Draw a transient stack of concentric lights using one reusable surface."""
+    x, y = pos
+    color, size = lights[0]
+    if not any(color) and all(not any(rgb) for rgb, _ in lights[1:]):
+        return
+    size = int(size)
+    r = size // 2
+    left, top = int(x-r), int(y-r)
+    layers = []
+    for rgb, diameter in lights[1:]:
+        radius = int(diameter) // 2
+        # int() rounds towards zero. A fractional centre near a screen edge
+        # can therefore place the inner and outer lights one pixel apart.
+        if (int(x-radius)+radius, int(y-radius)+radius) != (left+r, top+r):
+            # Draw misaligned lights separately without filling the persistent
+            # asteroid cache with large one-off pictures.
+            add_fireball(surface, pos, ((rgb, diameter),))
+            continue
+        layers.append((rgb, radius))
+    visible = pygame.Rect(left, top, size, size).clip(surface.get_clip())
+    if not visible:
+        return
+    clip = visible.move(-left, -top)
+    slot = bool(layers)
+    key = (color, r, tuple(layers), tuple(clip))
+    previous, buf = _fire_buffers.get(slot, (None, None))
+    if previous != key:
+        if buf is None or buf.get_width() < clip.w or buf.get_height() < clip.h:
+            buf = pygame.Surface((max(clip.w, 896 if slot else 1280), max(clip.h, 720)))
+        target = buf.subsurface((0, 0, clip.w, clip.h))
+        _glow_part(color, size, clip, layers, target)
+        _fire_buffers[slot] = key, buf
+    surface.blit(buf, visible, (0, 0, clip.w, clip.h), pygame.BLEND_RGB_ADD)
 
 
 def _add_glow(surface, color, pos, size):

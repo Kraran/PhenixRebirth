@@ -35,6 +35,8 @@ import numpy as np
 import pygame
 
 import engine_flame
+import damage_smoke
+import flight_fx
 import fonts
 import guardian
 from enemy import EnemyBullet
@@ -115,6 +117,7 @@ def dress_edf17(s, game=None):
     """Give a ship (a Player) the look and the build of the EDF-17 C: its picture, its orange jets, no dome, no Phenix
     form, the speed of the arcade ship, immune to the walls."""
     s.image = pictures()[0]
+    s.bank_model = JETS
     s._white_image = None
     s.palette = "gold"               # (the orange of his jets, the tip of his shots)
     s._engine_plan = lambda: (JETS, list(zip(engine_flame.NOZZLES[JETS]["xs"], engine_flame.NOZZLES[JETS]["ys"])), 1.0)
@@ -208,6 +211,10 @@ class Wingman:
         self.smoke = []                  # [x, y, vx, vy, age, life, size, grey]
         self.sparks = []                 # [x, y, vx, vy, age]
         self.smoke_t = 0.0
+        self._smoke_rng = random.Random(147)
+        self._leaking_jet = 0
+        self._switch_in = 0.0
+        damage_smoke.prepare()
         self.radio = None                # (text key, time left)
         self.radio_held = False          # his voice is held (the game is paused)
         if control in ("human", "skin") or look == "hull":
@@ -247,6 +254,14 @@ class Wingman:
     # --- every frame ---------------------------------------------------------------------------------------------
     def update(self, game, dt):
         self._puffs(dt)
+        # Sample both ends of a turn, including the roll of the exhaust ports.
+        start = self._nozzles() if self.hits and self.look == "edf17" else None
+        self._advance(game, dt)
+        if self.look == "edf17" and self.hits and self.state in ("fight", "hurt", "leave"):
+            if self.control != "skin" or (self.ship.alive and not self.ship.dying):
+                self._smoke_more(dt, start)
+
+    def _advance(self, game, dt):
         if self.radio is not None:
             key, left = self.radio
             self.radio = (key, left - dt) if left - dt > 0 else None
@@ -270,8 +285,6 @@ class Wingman:
         if self.state == "enter":
             if self._enter(game, dt, tr):
                 return
-        if self.look == "edf17":
-            self._smoke_more(dt)
         if self.state == "leave":
             self._fly_home(dt)
             return
@@ -434,7 +447,7 @@ class Wingman:
         return -math.sin(a), -math.cos(a)
 
     def _turned(self, x, y):
-        """A point of the ship (from its middle, nose up) on the screen, the ship turned by self.angle."""
+        """Smoke and sparks use the same pose as the EDF-17 and its jets."""
         a = math.radians(self.angle)
         return x * math.cos(a) + y * math.sin(a), -x * math.sin(a) + y * math.cos(a)
 
@@ -533,7 +546,6 @@ class Wingman:
         s.phenix_gauge = 0
         s.phenix_cooldown = 9999.0
         if s.alive and not s.dying:
-            self._smoke_more(dt)
             self._engines(dt)
 
     # --- the computer at the controls ----------------------------------------------------------------------------
@@ -711,8 +723,8 @@ class Wingman:
 
     # --- smoke and sparks ----------------------------------------------------------------------------------------
     def _spark(self, x, y):
-        a = random.uniform(0, 2 * math.pi)
-        sp = random.uniform(80, 240)
+        a = self._smoke_rng.uniform(0, 2 * math.pi)
+        sp = self._smoke_rng.uniform(80, 240)
         self.sparks.append([x, y, math.cos(a) * sp, math.sin(a) * sp, 0.0])
 
     def _engines(self, dt):
@@ -743,26 +755,28 @@ class Wingman:
         spec = engine_flame.NOZZLES[JETS]
         out = []
         for nx, ny in zip(spec["xs"], spec["ys"]):
+            nx, ny, _ = flight_fx.nozzle(JETS, s.roll, nx, ny)
             tx, ty = self._turned(nx, ny)
-            out.append((s.x + tx, s.y + ty))
+            out.append((int(s.x) + tx, int(s.y) + ty))
         return out
 
     def _puff_at(self, x, y, dark=False):
+        rng = self._smoke_rng
         hits = max(1, min(3, self.hits))
         grey = 55 if dark else {1: 165, 2: 110}.get(hits, 60)
-        size = {1: 3.2, 2: 4.6}.get(hits, 6.0) * (1.25 if dark else 1.0)
+        size = {1: 4.2, 2: 5.8}.get(hits, 7.6) * (1.35 if dark else 1.0)
         thrust = max(0.3, float(self.ship.engine_intensity or 0.0))
         back = 70.0 + 90.0 * thrust                                # blown back by the jet
         if self.state == "leave":
             back = 40.0
         ex, ey = self._turned(0.0, 1.0)                            # the way the jets blow
-        off = 6 + 10 * thrust + random.uniform(0, 4)
-        side = random.uniform(-9, 9)
-        self.smoke.append([x + random.uniform(-1.5, 1.5) + ex * off, y + ey * off,
-                           ex * back - ey * side, ey * back + ex * side + random.uniform(-15, 15) * ey, 0.0,
-                           random.uniform(0.5, 0.8) + 0.18 * hits, size * random.uniform(0.8, 1.2), grey + random.randint(-12, 12)])
+        off = 3 + 6 * thrust
+        side = rng.uniform(-12, 12)
+        back *= rng.uniform(.86, 1.13)
+        self.smoke.append([x + ex * off, y + ey * off, ex * back - ey * side, ey * back + ex * side, 0.0,
+                           rng.uniform(.48, .74) + .16 * hits, size * rng.uniform(.83, 1.17), grey + rng.randint(-10, 10)])
 
-    def _smoke_more(self, dt):
+    def _smoke_more(self, dt, start=None):
         """The jets of the damaged ship smoke, more and more: a thin grey trail after one hit, a thick one after two,
         black smoke after three (and while he goes home)."""
         if self.hits <= 0:
@@ -770,23 +784,33 @@ class Wingman:
         s = self.ship
         if s.y > BASE_HEIGHT + 60 or s.y < -60:
             return
-        every = {1: 0.09, 2: 0.045}.get(self.hits, 0.022)
+        every = 1/48 if self.hits < 3 else 1/60
+        ends = self._nozzles()
         self.smoke_t -= dt
         while self.smoke_t <= 0:
+            age = -self.smoke_t
             self.smoke_t += every
-            for x, y in self._nozzles():
-                if self.hits == 1 and random.random() < 0.5:
-                    continue                                       # (one hit: a thin trail, now one jet, now the other)
+            if self.hits == 1:
+                self._switch_in -= every
+                if self._switch_in <= 0:
+                    self._leaking_jet = 1 - self._leaking_jet
+                    self._switch_in = self._smoke_rng.uniform(.38, 1.1)
+            for i, (x, y) in enumerate(ends):
+                if self.hits == 1 and i != self._leaking_jet:
+                    continue
                 self._puff_at(x, y)
-            if self.hits >= 3 and random.random() < 0.15:
-                self._spark(s.x + random.uniform(-14, 14), s.y + random.uniform(-6, 10))
+                puff = self.smoke[-1]
+                puff[4] = age
+                if start and dt > 0:
+                    dx, dy = start[i][0]-x, start[i][1]-y
+                    if dx*dx + dy*dy < 80**2:  # no trail across a stage reposition
+                        puff[0] += dx * age/dt
+                        puff[1] += dy * age/dt
+            if self.hits >= 3 and self._smoke_rng.random() < 0.11:
+                self._spark(s.x + self._smoke_rng.uniform(-14, 14), s.y + self._smoke_rng.uniform(-6, 10))
 
     def _puffs(self, dt):
-        for p in self.smoke:
-            p[0] += p[2] * dt
-            p[1] += p[3] * dt
-            p[4] += dt
-        self.smoke = [p for p in self.smoke if p[4] < p[5]]
+        damage_smoke.advance(self.smoke, dt)
         for sp in self.sparks:
             sp[0] += sp[2] * dt
             sp[1] += sp[3] * dt
@@ -795,10 +819,7 @@ class Wingman:
 
     # --- drawing -------------------------------------------------------------------------------------------------
     def draw(self, surface, game):
-        for p in self.smoke:
-            k = p[4] / p[5]
-            r = max(2, int(p[6] * (1 + 1.6 * k)))
-            surface.blit(_puff(r, int(p[7]), int(170 * (1 - k)) // 17 * 17), (int(p[0] - r - 1), int(p[1] - r - 1)))
+        damage_smoke.draw(surface, self.smoke)
         for sp in self.sparks:
             k = sp[4] / 0.28
             colour = (255, 240, 170) if k < 0.5 else (255, 160, 60)
@@ -816,7 +837,8 @@ class Wingman:
         if self.flying() and game.stage_transition is None:
             tag = _tag(game, self.tag_text)
             if tag is not None and not (s.invulnerable > 0 and int(s.invulnerable * 12) % 2 == 0):
-                surface.blit(tag, (int(s.x - tag.get_width() / 2), int(s.y + s.height / 2 + 2)))
+                # Leave room for both exhaust cones at full lateral thrust.
+                surface.blit(tag, (int(s.x - tag.get_width() / 2), int(s.y + 71)))
 
     def _draw_turned(self, surface):
         """The retreat: his ship and its jets, turned by self.angle (drawn upright on a sheet, then turned)."""
@@ -826,9 +848,11 @@ class Wingman:
         spec = engine_flame.NOZZLES[JETS]
         thrust = max(engine_flame.SHOW_FROM, float(s.engine_intensity or 0.0))
         for i, (nx, ny) in enumerate(zip(spec["xs"], spec["ys"])):
+            nx, ny, scale = flight_fx.nozzle(JETS, s.roll, nx, ny)
             engine_flame.draw(sheet, JETS, "gold", cx + nx, cy + ny, thrust, s.engine_time, engine=i,
-                              burst=s.engine_burst)
-        sheet.blit(s.image, (cx - s.image.get_width() // 2, cy - s.image.get_height() // 2))
+                              burst=s.engine_burst, size=scale)
+        hull = flight_fx.rolled(s.image, JETS, s.roll)
+        sheet.blit(hull, hull.get_rect(center=(cx,cy)))
         if abs(self.angle) > 0.5:
             sheet = pygame.transform.rotozoom(sheet, self.angle, 1.0)
         surface.blit(sheet, (int(s.x - sheet.get_width() / 2), int(s.y - sheet.get_height() / 2)))
@@ -858,21 +882,8 @@ class Wingman:
         surface.blit(img, (BASE_WIDTH // 2 - img.get_width() // 2, 136))
 
 
-_PUFFS = {}
 _TAG = {}
 _PLATES = {}
-
-
-def _puff(r, grey, alpha):
-    key = (r, grey, alpha)
-    img = _PUFFS.get(key)
-    if img is None:
-        if len(_PUFFS) > 600:
-            _PUFFS.clear()
-        img = pygame.Surface((r * 2 + 2, r * 2 + 2), pygame.SRCALPHA)
-        pygame.draw.circle(img, (grey, grey, min(255, grey + 8), alpha), (r + 1, r + 1), r)
-        _PUFFS[key] = img
-    return img
 
 
 def _radio_plate(text):

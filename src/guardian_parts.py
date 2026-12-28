@@ -11,6 +11,7 @@ import math
 import random
 
 import pygame
+import numpy as np
 
 CELL = 160
 AXIS = 79                       # body axis of every cell (the eyes were aligned on it)
@@ -110,11 +111,12 @@ def _clip(layer, to):
 def _eyes(body):
     """Pixels of the two glowing eyes (yellow-green): [left, right]."""
     left, right = [], []
-    for y in range(20, 110):
-        for x in range(AXIS - 30, AXIS + 31):
-            r, g, b, a = body.get_at((x, y))
-            if a > 120 and r > 150 and g > 170 and b < 110:
-                (left if x < AXIS else right).append((x, y))
+    face = body.subsurface((AXIS - 30, 20, 61, 90))
+    r, g, b = pygame.surfarray.array3d(face).transpose(2, 0, 1)
+    a = pygame.surfarray.array_alpha(face)
+    for dx, dy in np.argwhere((a > 120) & (r > 150) & (g > 170) & (b < 110)):
+        x, y = AXIS - 30 + int(dx), 20 + int(dy)
+        (left if x < AXIS else right).append((x, y))
     return left, right
 
 
@@ -211,8 +213,8 @@ class Parts:
         self.white_body, self.white_wing = [], []
         for row_i, row in enumerate(rows):
             body_row, wing_row, white_body_row, white_wing_row = [], [], [], []
-            for frame_i, frame in enumerate(row):
-                seed = row_i * 10 + frame_i
+            for frame in row:
+                seed = row_i * 10  # Keep the same tear pattern through the wing stroke.
                 body = _piece(frame, masks[None])
                 bodies = [_wound_body(body, level) for level in range(LEVELS)]
                 body_row.append([_crop(b) for b in bodies])
