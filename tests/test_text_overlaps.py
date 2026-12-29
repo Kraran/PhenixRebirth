@@ -48,6 +48,47 @@ def _spy(g):
     return labels, real
 
 
+def test_map_messages_clear_the_last_mission_and_the_lower_frame(run, monkeypatch):
+    import announce
+    import phobos_ui
+    import story_state as ss
+
+    hub = run.game.story
+    state = ss.create_slot(1, "NOVA", "normal")
+    ss.mark_intro_seen(state)
+    ss.jump_to_act2(state)
+    ss.complete_ending(state)
+    ss.save_state(ss.story_path(1), state)
+    hub.open_slot(1)
+    hub.pane = "map"
+    hub.map_index = [m["id"] for m in hub.missions()].index("bonus_spacewar")
+    canvas = RecSurface((1280, 720))
+    rows = []
+    real_lit = phobos_ui.lit
+
+    def lit(surface, rect, *args, **kwargs):
+        rows.append(rect.copy())
+        return real_lit(surface, rect, *args, **kwargs)
+
+    monkeypatch.setattr(phobos_ui, "lit", lit)
+    for lang in LANG_CODES:
+        set_lang(lang)
+        font, medium, small, hub._body = hub._airy_fonts()
+        result = i18n.t("story_ast_end").format(pts=123456)
+        record = result + "   " + i18n.t("story_ast_new_best")
+        for kind in announce.TOAST_COLOR:
+            hub.toast_kind = kind
+            hub.toast = record if kind == "reward" else result * 3 if kind == "gain" else result
+            canvas.blits.clear()
+            rows.clear()
+            hub._draw_map(canvas, font, medium, small)
+            plate, img, _ = hub._map_banner(medium, small, pygame.Rect(70, 78, 762, 552))
+            frame = next(s.get_rect(topleft=p) for s, p in canvas.blits if s is plate)
+            assert rows and rows[0].bottom + 8 <= frame.top, (lang, kind, rows, frame)
+            assert frame.bottom <= 630 - 14 and frame.left >= 86 and frame.right <= 816
+            assert frame.width > img.get_width() and frame.height > img.get_height()
+
+
 @pytest.mark.parametrize("lang", LANG_CODES)
 @pytest.mark.parametrize("two_players", [False, True])
 def test_the_score_of_a_new_record_clears_the_plate(run, lang, two_players):

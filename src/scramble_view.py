@@ -66,7 +66,8 @@ def _basalt():
 class View:
     """The picture of the level, kept from one frame to the next."""
 
-    def __init__(self, style, course):
+    def __init__(self, style, course, *, preview=False):
+        self.preview = preview
         self.style = style
         self.course = course
         self.assets = lander_view.assets(style)
@@ -82,7 +83,8 @@ class View:
         self.far_rocks = [(self._dim(pic), x, y, amp) for pic, x, y, amp, _ in self.assets["rocks"]]
         self.fonts = {}
         try:
-            warm_sky()
+            if not preview:
+                warm_sky()
         except Exception:                                # (no display yet: they are made when first drawn)
             pass
 
@@ -191,6 +193,8 @@ class View:
                 surface.blit(top, (sx, 0))
             if low is not None:
                 surface.blit(low, (sx, floor_y))
+        if self.preview:
+            return
         if BACKGROUND:
             self._ahead(last + 1, last + AHEAD)
         else:
@@ -530,113 +534,15 @@ def _draw_sky(surface, form):
 _BASE = {}
 
 
-def _saucer_metal():
-    """The boss hull as arrays: (rgb [x, y], alpha [x, y]), or None."""
-    got = _BASE.get("metal")
-    if got is None:
-        from settings import asset_path
-        try:
-            img = pygame.image.load(asset_path("sprites", "boss_saucer_c.png")).convert_alpha()
-            got = (pygame.surfarray.array3d(img).astype(np.float32), pygame.surfarray.array_alpha(img))
-        except Exception:
-            got = False
-        _BASE["metal"] = got
-    return got or None
-
-
-def _metal_spots(rgb, alpha, w, h, count, seed):
-    """Sample opaque plates, excluding the black hangar and the energy belt."""
-    rng = np.random.default_rng(seed)
-    red = (rgb[..., 0] > 110) & (rgb[..., 0] > rgb[..., 1] * 1.6)
-    metal = (alpha > 235) & ~red & (rgb[..., 2] > 8)
-    spots = []
-    W0, H0 = alpha.shape
-    for x in range(0, W0 - w, 5):
-        for y in range(0, H0 - h, 5):
-            if metal[x:x + w, y:y + h].all():
-                spots.append((x, y))
-    if not spots:
-        return []
-    picks = rng.choice(len(spots), size=min(count, len(spots)), replace=False)
-    return [spots[int(i)] for i in picks]
-
-
-def _bevel(col, k=1.0):
-    """A plate of metal: lit on its upper left edge, in the shade on its lower right one, a dark outline, two rivets."""
-    w, h = col.shape[:2]
-    out = col.copy()
-    out[:2, :, :] = out[:2, :, :] * 0.6 + 255 * 0.4 * k
-    out[:, :2, :] = out[:, :2, :] * 0.6 + 255 * 0.4 * k
-    out[-2:, :, :] *= 0.45
-    out[:, -2:, :] *= 0.45
-    out[0, :, :] *= 0.5
-    out[:, 0, :] *= 0.5
-    out[-1, :, :] *= 0.25
-    out[:, -1, :] *= 0.25
-    for rx, ry in ((4, 4), (w - 5, h - 5)):
-        out[rx - 1:rx + 1, ry - 1:ry + 1, :] = (40, 38, 44)
-        out[rx - 1, ry - 1, :] = (210, 210, 220)
-    return out
-
-
 def brick_tiles():
-    """The 16 pictures of the bricks of the wall: pieces of the saucer's hull, bevelled and riveted (made once)."""
-    got = _BASE.get("bricks")
-    if got is None:
-        import scramble_base as sb
-        metal = _saucer_metal()
-        w, h = sb.BRICK_W, sb.BRICK_H
-        got = []
-        if metal is not None:
-            rgb, alpha = metal
-            for x, y in _metal_spots(rgb, alpha, w, h, 16, 3):
-                col = rgb[x:x + w, y:y + h, :]
-                grey = col.mean(axis=2, keepdims=True)
-                col = col * 0.85 + grey * 0.15
-                col = np.clip((col - 70.0) * 1.1 + 72.0, 0, 255)   # (the gunmetal of the saucer, a little more contrast)
-                pic = pygame.Surface((w, h))
-                pygame.surfarray.blit_array(pic, np.clip(_bevel(col), 0, 255).astype(np.uint8))
-                got.append(pic)
-        while len(got) < 16:                                       # (no photograph: plain steel)
-            pic = pygame.Surface((w, h))
-            g = 110 + 8 * (len(got) % 4)
-            pic.fill((g, g, g + 8))
-            arr = pygame.surfarray.array3d(pic).astype(np.float32)
-            pygame.surfarray.blit_array(pic, np.clip(_bevel(arr), 0, 255).astype(np.uint8))
-            got.append(pic)
-        _BASE["bricks"] = got
-    return got
+    import bastion
+    return [bastion.tile(col, row) for col in range(4) for row in range(4)]
 
 
-def base_panel(width, height):
-    """The plates behind the boss: big dark pieces of the hull (made once per size)."""
-    key = ("panel", int(width), int(height))
-    got = _BASE.get(key)
-    if got is None:
-        pw, ph = 52, 40
-        pic = pygame.Surface((max(1, int(width)), max(1, int(height))))
-        pic.fill((22, 22, 28))
-        metal = _saucer_metal()
-        spots = _metal_spots(*metal, pw // 2, ph // 2, 12, 8) if metal is not None else []
-        for i, x in enumerate(range(0, int(width), pw)):
-            for j, y in enumerate(range(0, int(height), ph)):
-                if spots:
-                    sx, sy = spots[(i * 7 + j * 3) % len(spots)]
-                    piece = metal[0][sx:sx + pw // 2, sy:sy + ph // 2, :]
-                    col = np.repeat(np.repeat(piece, 2, axis=0), 2, axis=1) * 0.45     # (a piece of the hull, twice as big)
-                else:
-                    col = np.full((pw, ph, 3), 48.0)
-                plate = pygame.Surface((pw, ph))
-                pygame.surfarray.blit_array(plate, np.clip(_bevel(col, 0.25), 0, 255).astype(np.uint8))
-                pic.blit(plate, (x, y))
-        got = _BASE[key] = pic
-    return got
-
-
-RED_SKIN_HUE = 358.0 / 360.0         # the red commander: the hue of its skin ...
-RED_SKIN_SAT = 0.72                  # ... its saturation ...
-RED_SKIN_GAIN = 1.45                 # ... and how much lighter than the green it was painted in
-RED_ALPHA = (22.0, 2.4)              # its edges made crisp: alpha = (alpha - 22) * 2.4 (boss_core_*.png is already solid)
+RED_SKIN_HUE = 358.0 / 360.0
+RED_SKIN_SAT = 0.72
+RED_SKIN_GAIN = 1.45
+RED_ALPHA = (22.0, 2.4)
 
 
 def redden(pic):
@@ -744,7 +650,7 @@ def _wall_picture(base):
         for b in base.bricks:
             if b.alive:
                 l, t, r, bt = b.box()
-                pic.blit(tiles[b.tile % len(tiles)], (round(l - x0), round(t - y0)))
+                pic.blit(tiles[4 * b.col + b.row % 4], (round(l - x0), round(t - y0)))
         base._wall_pic = cached = (standing, pic)
     return cached[1], x0, y0
 
@@ -757,29 +663,20 @@ def _draw_base(surface, form, cam_i):
     left = base.face - 60 - cam_i
     if left > W:
         return                                                     # (not on the screen yet)
-    # the plates behind the boss, and its chamber
-    px = int(base.panel_x - cam_i)
-    if px < W:
-        surface.blit(base_panel(W - px + 40, base.bottom - base.top), (px, int(base.top)))
-    boss = base.boss
-    if boss.alive:
-        bx, by = boss.x - cam_i, boss.y
-        frames, whites = boss_frames()
-        if boss.dying:
-            k = 1.0 - min(1.0, boss.death / 1.2)
-            asteroids._add_glow(surface, (255, 120, 60), (bx, by), int(60 + 200 * (1 - k)))
-        elif frames:
-            asteroids._add_glow(surface, (180, 30, 30), (bx, by), 190)
-            i = int(boss.t * 2 * len(frames)) % len(frames)
-            pic = whites[i] if boss.hit_flash > 0 else frames[i]
-            surface.blit(pic, (round(bx - pic.get_width() / 2), round(by - pic.get_height() / 2)))
+    import bastion
+    bastion.draw_chamber(surface, base, cam_i, boss_frames())
+    bastion.draw_belt(surface, base, cam_i)
     # the wall
     wall, wx, wy = _wall_picture(base)
     surface.blit(wall, (round(wx - cam_i), round(wy)))
     import scramble_launchers as sl
     for t in base.turrets:                                         # (and their wrecks)
         l, tp, r, b = t.box()
-        sl.draw(surface, t, l - cam_i, tp, form.time)
+        if t.alive:
+            bastion.cannon(surface, round(r - cam_i) - 6, round(t.y), form.time, t)
+        elif t.wreck:
+            sl.draw(surface, t, l - cam_i, tp, form.time)
+    bastion.draw_effects(surface, base, cam_i)
     for m in base.missiles:
         sx = m.x - cam_i
         flick = 0.75 + 0.25 * math.sin(m.age * 60.0)
@@ -795,7 +692,9 @@ def _draw_base(surface, form, cam_i):
 
 def warm_sky():
     """Make the pictures of the birds and of the comets (at the start of the mission, not when the first one comes)."""
+    import bastion
     brick_tiles()
+    bastion.warm()
     loading.report()
     boss_frames()
     loading.report()
@@ -847,7 +746,7 @@ def draw_hud(game, form):
         stage_fx.notice(game, t("scramble_arena"), stage_fx.RED, 210, form.arena_time, 3.0, bounds=bounds)
 
 
-WALL_BAR = (BASE_WIDTH - 340 - 10 - 190, 50, 190, 10)     # (in front of the wall, clear of the lives in the middle)
+WALL_BAR = (BASE_WIDTH - 376 - 52 - 190, 83, 190, 10)     # (in front of the wall, clear of the lives in the middle)
 
 
 def _draw_wall_hud(game, surface, font, base):
@@ -902,19 +801,22 @@ def preview(style):
     pic = _PREVIEWS.get(style)
     if pic is None:
         with _LOCK:
-            pic = _PREVIEWS.get(style) or _make_preview(style)
+            import art_cache
+            pic = _PREVIEWS.get(style)
+            if pic is None:
+                pic = _PREVIEWS[style] = art_cache.picture(
+                    lander_view.preview_key("scramble", style), lambda: _make_preview(style), alpha=False)
     return pic
 
 
 def _make_preview(style):
     import random
     form = scramble.ScrambleFormation(style=style, seed=5, rng=random.Random(1))
-    view = View(style, form.course)
+    view = View(style, form.course, preview=True)
     form.cam = form.course.starts[1] + 900.0
     full = pygame.Surface((W, H))
     view.draw(full, form)
-    _PREVIEWS[style] = pygame.transform.smoothscale(full, PREVIEW_SIZE)
-    return _PREVIEWS[style]
+    return pygame.transform.smoothscale(full, PREVIEW_SIZE)
 
 
 def warm(order):

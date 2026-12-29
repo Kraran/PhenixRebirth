@@ -1,4 +1,5 @@
 __pycache__/
+.art-cache/
 *.pyc
 settings.json
 highscores.json

@@ -8,7 +8,7 @@ Play modes: solo, hot-seat (alternating), coop (simultaneous). Options cover
 controls, autofire, volumes, session audio mix, rumble, display, GPU present,
 VSync, refresh cap, bezels, FPS counter, CRT scanlines and language.
 Cheats on the high-score menu: LV02–LV99, LIVE, PHEN, VNOV.
-v2.0.0 — Titane hull, Spectre systems, Rubis shield, animated bezels, new flight effects and Adventure UI.
+v2.0.1 — Bastion bases, vertical Rubis defenses, new Adventure artwork and faster loading.
 v1.8.1 — PlayStation and Nintendo pads, the reflective coating bought at the workshop, the clips of the scenes
 started again when ffmpeg gives no picture.
 v1.8.0 — the antimatter missile against the Guardians, the flags of the languages, the language of the
@@ -2387,6 +2387,8 @@ class Game:
         elif adv and adv.get("spacewar"):
             # SpaceWar (src/spacewar.py): a star in the middle, three levels of birds that fly like the ship
             spacewar.set_planet(adv.get("planet"))
+            spacewar.spacewar_giants.warm(spacewar.PLANET)
+            asteroids.belt_art.warm(sizes=(1,))
             self.stage = 1
             mult = float(adv.get("speed") or 1.0) * self.difficulty_speed_mult()
             self.formation = spacewar.SpaceWarFormation(speed_mult=mult, levels=adv.get("sw_levels"),
@@ -2398,9 +2400,12 @@ class Game:
             return
         elif adv and adv.get("asteroids"):
             # the Asteroids mission (src/asteroids.py): rocks that break, the miniature saucer, a ship that flies free
+            asteroids.belt_art.warm()
+            asteroids.spectre_mini.warm()
             self.stage = 1
             mult = float(adv.get("speed") or 1.0) * self.difficulty_speed_mult()
             self.formation = asteroids.AsteroidFormation(speed_mult=mult, target=int(adv.get("target") or asteroids.TARGET),
+                                                         mission=adv.get("id", "ast_1"),
                                                          endless=bool(adv.get("endless")))
             self.formation.sounds = self.sounds
             self.formation.font = self.font

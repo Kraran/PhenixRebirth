@@ -7724,6 +7724,7 @@ _SCRAMBLE_TEXTS = {
         "at most); at level 6 it starts again with one big Guardian more, at level 11 with two, and so on. Everything you "
         "have in the workshop flies with you. The run lasts until the ship is lost: its points pay in credits, without a "
         "penalty. Your best score is kept. Opens once the game is finished."),
+    "story_log_clear": ("Mission terminée.", "Mission completed."),
     "story_ast_end": ("Partie terminée · +{pts} PTS", "Run over · +{pts} PTS"),
     "story_ast_new_best": ("NOUVEAU RECORD", "NEW BEST"),
     "story_m_scramble_bonus": ("BONUS FINAL - Scramble", "FINAL BONUS - Scramble"),

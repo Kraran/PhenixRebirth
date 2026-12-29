@@ -14,6 +14,7 @@ import zlib
 
 import numpy as np
 import pygame
+import art_cache
 import sky_light
 import hud_display
 import loading
@@ -173,6 +174,10 @@ def _smear(field, steps, shift, axis):
 
 
 def _texture(style, size, seed):
+    return art_cache.picture(("terrain", 1, style, size, seed), lambda: _make_texture(style, size, seed), alpha=False)
+
+
+def _make_texture(style, size, seed):
     rng = np.random.default_rng(seed)
     big = _fbm(size, 3, 4, rng)
     mid = _fbm(size, 10, 4, rng)
@@ -349,6 +354,24 @@ def assets(style):
     return got
 
 
+class _TerrainTiles:
+    """Lander uses basalt in slot zero. Only Scramble needs both procedural tiles."""
+    def __init__(self, style):
+        self.style = style
+        self.loaded = {}
+
+    def __len__(self):
+        return len(TILES)
+
+    def __getitem__(self, index):
+        size = TILES[index][0]
+        index %= len(TILES)
+        with _LOCK:
+            if index not in self.loaded:
+                self.loaded[index] = _texture(self.style, size, LOOKS[self.style]["seed"] + index)
+            return self.loaded[index]
+
+
 def _make_assets(style):
     look = LOOKS[style]
     sky = _sky(style)
@@ -357,19 +380,34 @@ def _make_assets(style):
     if planet in PLANET_DRAW:
         width, pos, tint, keep, disc = PLANET_DRAW[planet]
         mother = _planet_picture(planet, width, tint, keep, disc) + (pos,)
+    loading.report()
     got = {
         "sky": sky,
         "stars": _stars(sky) if look["sky"] == "stars" else None,
-        "tiles": [_texture(style, size, look["seed"] + k) for k, (size, _) in enumerate(TILES)],
+        "tiles": _TerrainTiles(style),
         "planet": mother,                                    # (picture, its black body, where its middle is on the screen) or None
         "rocks": _asteroid_items() if planet == "asteroids" else [],
     }
     _CACHE[style] = got
+    loading.report()
     return got
 
 
 PREVIEW_SIZE = (720, 405)
 _PREVIEWS = {}
+
+
+def preview_key(kind, style):
+    planet = lander.BODIES[style]["planet"]
+    names = (["asteroid_pallas.png", "asteroid_dinkinesh.png"] if planet == "asteroids" else [planet + ".jpg"])
+    inputs = [asset_path("sprites", "planets", name) for name in names]
+    inputs.append(asset_path("sprites", "raid_basalt.png"))
+    if kind == "lander":
+        inputs.append(asset_path("sprites", "lander_deck.png"))
+        if planet == "asteroids":
+            inputs.append(asset_path("sprites", "planets", "asteroid_pallas_anim.zip"))
+    return (kind, 1, style, LOOKS[style], planet, PLANET_DRAW.get(planet), TILES, PREVIEW_SIZE,
+            tuple(art_cache.stamp(path) for path in inputs))
 
 
 def preview(style):
@@ -378,7 +416,10 @@ def preview(style):
     pic = _PREVIEWS.get(style)
     if pic is None:
         with _LOCK:
-            pic = _PREVIEWS.get(style) or _make_preview(style)
+            pic = _PREVIEWS.get(style)
+            if pic is None:
+                pic = _PREVIEWS[style] = art_cache.picture(
+                    preview_key("lander", style), lambda: _make_preview(style), alpha=False)
     return pic
 
 
@@ -390,8 +431,7 @@ def _make_preview(style):
     form.x, form.y, form.zoom = pad["x"] - 120.0, pad["y"] - 330.0, 0.5
     full = pygame.Surface((W, H))
     form.view.draw(full, form)
-    _PREVIEWS[style] = pygame.transform.smoothscale(full, PREVIEW_SIZE)
-    return _PREVIEWS[style]
+    return pygame.transform.smoothscale(full, PREVIEW_SIZE)
 
 
 def warm(order):
@@ -498,6 +538,7 @@ class View:
             source = _bedrock(self.style) if k == 0 else self.assets["tiles"][k]
             pic = pygame.transform.smoothscale(source, (size, size))
             self.scaled[key] = pic
+            loading.report()
         return pic
 
     def _font(self, size):

@@ -14,6 +14,7 @@ import random
 
 import pygame
 import enemy_motion
+import spectre_mini
 
 import announce
 from settings import BASE_WIDTH, asset_path
@@ -45,7 +46,8 @@ BULLET_PAUSE_MIN = 0.35
 SAUCER_GAP = (14.0, 22.0)             # seconds between two passes of the miniature saucer
 SAUCER_SPEED = 170.0
 SAUCER_Y = 88
-SAUCER_W, SAUCER_H = 72, 30           # the miniature of the boss-like saucer (assets/sprites/saucer_mini.png)
+SAUCER_W, SAUCER_H = 72, 30           # original dimensions for the flight path and hitbox
+SPECTRE_SCALE = SAUCER_W / 100.0
 SAUCER_GLOW = 6                       # room around it for the red halo
 SAUCER_PULSE = 1.0                    # seconds for the red parts to brighten and dim once
 SAUCER_PULSE_FRAMES = 16
@@ -285,6 +287,8 @@ class Mothership:
         self.width, self.height = SAUCER_W, SAUCER_H
         self.age = 0.0
         self.direction = 1 if direction >= 0 else -1
+        self.visual = spectre_mini.Spectre(self.direction)
+        self.signal_in = math.inf
         self.x = -self.width / 2 if self.direction > 0 else BASE_WIDTH + self.width / 2
         self.y = float(SAUCER_Y)
         self.alive = True
@@ -300,6 +304,7 @@ class Mothership:
                 self.alive = False
             return
         self.age += dt
+        self.visual.advance(dt, 0)
         self.x += self.direction * SAUCER_SPEED * dt
         if (self.direction > 0 and self.x > BASE_WIDTH + self.width) or \
                 (self.direction < 0 and self.x < -self.width):
@@ -319,16 +324,19 @@ class Mothership:
             return pygame.Rect(0, 0, 0, 0)
         return pygame.Rect(int(self.x - SAUCER_HIT_W / 2), int(self.y - self.height / 2), SAUCER_HIT_W, self.height)
 
+    @property
+    def draw_y(self):
+        return self.y + math.sin(self.age * 5) * 1.4
+
     def draw(self, surface):
-        if not self.alive:
+        if not self.alive or self.dying:
             return
-        img = saucer_image(saucer_frame_at(self.age))
-        if self.dying:
-            img = img.copy()            # never touch the shared picture: its fade would stay on every later saucer
-            if int(self.death_timer * 20) % 2 == 0:
-                img.fill((255, 255, 255, 0), special_flags=pygame.BLEND_RGB_ADD)
-            img.set_alpha(max(0, int(255 * (1.0 - self.death_timer / 0.3))))
-        surface.blit(img, (int(self.x - self.width / 2) - SAUCER_GLOW, int(self.y - self.height / 2) - SAUCER_GLOW))
+        img = self.visual.image(self.age, self.signal_in, SPECTRE_SCALE)
+        # Compensate for the thin Rubis strip mixing with the dark hull at 72 px.
+        glint = img.copy()
+        glint.fill((86, 42, 42), special_flags=pygame.BLEND_RGB_MULT)
+        img.blit(glint, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        surface.blit(img, img.get_rect(center=(round(self.x), round(self.draw_y))))
 
 
 class InvaderFormation:
@@ -348,6 +356,7 @@ class InvaderFormation:
         self.swarm = None
         self.font = None
         self.mothership = None
+        self.wreck = None
         self.popups = []                   # [x, y, text, age] points shown where the saucer fell
         self.invaded = False
         self.frame = 0
@@ -358,7 +367,8 @@ class InvaderFormation:
         self.saucer_timer = random.uniform(*SAUCER_GAP)
         self.total = COLS * len(ROW_KINDS)
         self.spawn()
-        saucer_frames()                    # paint the saucer now (once per session), not in the middle of the fight
+        if pygame.display.get_surface() is not None:
+            spectre_mini.warm()
 
     # --- the grid ---
     def spawn(self):
@@ -439,6 +449,9 @@ class InvaderFormation:
         bullet = EnemyBullet(shooter.x, shooter.y + shooter.height / 2, stage=shooter.stage)
         bullet.owner_id = id(shooter)
         self.bullets.append(bullet)
+        # Spectre signals a volley. Only the original front-row shooter launches a bullet.
+        if self.mothership is not None and not self.mothership.dying:
+            self.mothership.visual.fired(self.shot_timer)
         if self.sounds:
             self.sounds.play("enemy_shoot", x=shooter.x)
 
@@ -449,15 +462,21 @@ class InvaderFormation:
         if m is None or not m.alive or m.dying:
             return 0
         pts = saucer_points(shot_x, m.x)
+        self.wreck = spectre_mini.Wreck(self.time, m.x, m.draw_y, m.direction * SAUCER_SPEED, 0,
+                                          m.visual.angle(m.age), SPECTRE_SCALE)
         m.kill()
         if self.sounds:
             self.sounds.stop_sfx("saucer_pass", 150)
-        self.popups.append([m.x, m.y, str(pts), 0.0])
+        # Leave the breakup visible. The plates keep drifting in the direction of flight.
+        side = -m.direction if 110 <= m.x <= BASE_WIDTH - 110 else (1 if m.x < 110 else -1)
+        self.popups.append([m.x + side * 79, m.y, str(pts), 0.0])
         return pts
 
     # --- frame ---
     def update(self, dt, player_x):
         self.time += dt
+        if self.wreck is not None and self.time - self.wreck.start >= spectre_mini.BREAK_TIME:
+            self.wreck = None
         frame = enemy_motion.index(self.time / FLAP_PERIOD)
         if frame != self.frame:
             self.frame = frame
@@ -489,10 +508,13 @@ class InvaderFormation:
             self.step_timer = 0.0
             self._step()
         self.shot_timer -= dt
+        can_shoot = sum(1 for b in self.bullets if b.alive) < level_max_bullets(self.level)
+        if self.mothership is not None:
+            self.mothership.signal_in = self.shot_timer if can_shoot else math.inf
         if self.shot_timer <= 0:
             lo, hi = level_shot_gap(self.level)
             self.shot_timer = random.uniform(lo, hi) / self.speed_mult
-            if sum(1 for b in self.bullets if b.alive) < level_max_bullets(self.level):
+            if can_shoot:
                 self._shoot(player_x)
         if self.mothership is None:
             self.saucer_timer -= dt
@@ -508,6 +530,8 @@ class InvaderFormation:
                 e.draw(surface)
         if self.mothership is not None:
             self.mothership.draw(surface)
+        if self.wreck is not None:
+            self.wreck.draw(surface, self.time)
         for bullet in self.bullets:
             if bullet.alive:
                 bullet.draw(surface)

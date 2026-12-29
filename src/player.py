@@ -13,7 +13,7 @@ import flight_fx
 import os
 import math
 import random
-import colorsys
+import numpy as np
 from settings import *
 
 from settings import asset_path
@@ -51,29 +51,26 @@ def _shift_fire_hsv(surf, h_add, s_mul, v_mul):
         alpha = pygame.surfarray.pixels_alpha(out)
     except Exception:
         return surf
-    w, h = rgb.shape[0], rgb.shape[1]
-    for x in range(w):
-        col = rgb[x]
-        ac = alpha[x]
-        for y in range(h):
-            if ac[y] < 16:
-                continue
-            r, g, b = int(col[y][0]), int(col[y][1]), int(col[y][2])
-            mx = max(r, g, b)
-            if mx < 60:
-                continue
-            hh, ss, vv = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-            if ss < 0.22 or vv < 0.30:
-                continue
-            if not (hh < 0.20 or hh > 0.90):
-                continue
-            hh = (hh + h_add) % 1.0
-            ss = min(1.0, ss * s_mul)
-            vv = min(1.0, vv * v_mul)
-            rr, gg, bb = colorsys.hsv_to_rgb(hh, ss, vv)
-            col[y][0] = int(rr * 255)
-            col[y][1] = int(gg * 255)
-            col[y][2] = int(bb * 255)
+    # Match colorsys in double precision, including the red-first tie break.
+    x, y = np.nonzero((alpha >= 16) & (rgb.max(axis=2) >= 77))
+    colors = rgb[x, y] / 255.0
+    value = colors.max(axis=1)
+    span = value - colors.min(axis=1)
+    sat = span / value
+    keep = sat >= 0.22
+    colors, value, span, sat = colors[keep], value[keep], span[keep], sat[keep]
+    rc, gc, bc = ((value[:, None] - colors) / span[:, None]).T
+    hue = np.where(rc == 0, bc - gc, np.where(gc == 0, 2 + rc - bc, 4 + gc - rc)) / 6 % 1
+    warm = (hue < 0.20) | (hue > 0.90)
+    h = ((hue[warm] + h_add) % 1) * 6
+    s = np.minimum(1, sat[warm] * s_mul)
+    v = np.minimum(1, value[warm] * v_mul)
+    sector = h.astype(int)
+    f = h - sector
+    p, q, t = v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
+    channels = [np.choose(sector % 6, options) for options in
+                ((v, q, p, p, t, v), (t, v, v, q, p, p), (p, p, t, v, v, q))]
+    rgb[x[keep][warm], y[keep][warm]] = np.stack(channels, axis=1) * 255
     del rgb, alpha
     return out
 

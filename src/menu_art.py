@@ -15,6 +15,11 @@ TINTS = {"argent": (185, 225, 255), "gold": GOLD, "blue": (70, 155, 255),
 
 @lru_cache(maxsize=2)
 def horizon(title):
+    import art_cache
+    return art_cache.picture(("horizon", 1, title, BASE_WIDTH, BASE_HEIGHT), lambda: _horizon(title))
+
+
+def _horizon(title):
     """A backlit limb, with clouds foreshortened towards the horizon."""
     w, h = BASE_WIDTH, BASE_HEIGHT
     rng = np.random.default_rng(726)

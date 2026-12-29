@@ -6,8 +6,9 @@ in the world (it slides in with the rock during the braking):
 Until the scroll has stopped its shields are up: a shot sparks off it.
 
 - THE WALL: COLUMNS columns of metal bricks from the ceiling to the ground, in the look of the hull of the boss saucer (pieces
-  of its photograph, bevelled and riveted). A shot of the ship breaks the first brick it meets (1 point): the wall is cut
+  of riveted titanium). A shot of the ship breaks the first brick it meets (1 point): the wall is cut
   down brick by brick.
+- RUBIS: two synchronised columns behind the bricks. Gaps circulate with the belt.
 - THE TURRETS: TURRETS missile launchers on the face of the wall. Each one fires now and then a missile to the left that homes
   in a little on the height of the ship (like the missiles of the stations, sideways). A shot destroys a missile (10 points)
   or a turret (the points of a station: a green bird). A turret shot down leaves its wreck on the wall, smoking: it stops
@@ -15,7 +16,7 @@ Until the scroll has stopped its shields are up: a shot sparks off it.
 - THE BOSS: the alien of the boss saucer, red here, behind the wall in its chamber; it rises and sinks slowly. It fires as
   it does in the saucer: up to BULLET_MAX shots on the screen, one every BULLET_GAP seconds, each from the face of the wall
   (the first brick of a row near the height of the ship), straight on, to the left. Only a shot through a hole in the wall
-  reaches it: one hit kills it (the points of the boss of a saucer) and the base blows up, brick after brick. A moment later
+  reaches it: the last hit kills it (the points of the boss of a saucer) and the base blows up, brick after brick. A moment later
   the mission is won.
 
 What touches the ship (a shot, a missile) costs a life; the dome of the Shield takes them, the Phenix form passes through. The
@@ -28,12 +29,14 @@ import scramble as sc
 W, H = sc.W, sc.H
 BRICK_W, BRICK_H = 26, 20
 COLUMNS = 4
-WALL_FROM_RIGHT = 340             # px from the right edge of the screen (when the scroll has stopped) to the face of the wall
+RUBY_W, RUBY_H = 16, 32
+BELT_WIDTH = 2 * RUBY_W + 4
+WALL_FROM_RIGHT = 340 + BELT_WIDTH             # px from the right edge of the screen (when the scroll has stopped) to the face of the wall
 CHAMBER = 110                     # px from the back of the wall to the middle of the boss
-BACK_FROM = 0                     # px from the back of the wall to the plates behind the boss (they close the chamber)
+
 TURRET_ROWS = (5, 12, 19, 26)     # the rows of the wall the turrets stand on
 TURRETS = len(TURRET_ROWS)
-TURRET_W, TURRET_H = 30, 26
+TURRET_W, TURRET_H = 42, 26
 TURRET_GAP = (3.4, 5.4)           # seconds between two missiles of a turret
 TURRET_FIRST = (1.0, 3.0)         # ... the first one, once the scroll has stopped
 TURRET_MISSILES = 3               # the missiles of the turrets on the screen at once
@@ -65,6 +68,50 @@ class Brick:
 
     def box(self):
         return self.x - BRICK_W / 2, self.y - BRICK_H / 2, self.x + BRICK_W / 2, self.y + BRICK_H / 2
+
+
+class RubyPlate:
+    def __init__(self, x, row):
+        self.x, self.row = x, row
+        self.alive = True
+        self.blow_at = None
+
+    def box(self):
+        # Only the horizontal bounds are used for collisions. at() handles the seam.
+        return self.x - RUBY_W / 2, self.y - RUBY_H / 2, self.x + RUBY_W / 2, self.y + RUBY_H / 2
+
+
+class RubyBelt:
+    """The same phase drives the artwork and the swept shot tests."""
+
+    def __init__(self, base, level):
+        self.x = base.back + 2
+        self.top = base.y0
+        self.height = base.rows * BRICK_H
+        self.speed = (40, -50, 60, -70, 80)[level - 1]
+        self.rows = [[RubyPlate(self.x + (col + 0.5) * RUBY_W, row) for col in range(2)]
+                     for row in range(self.height // RUBY_H)]
+        self.move(0.0)
+
+    def move(self, elapsed):
+        # Integrate a linear reversal over one second every ten seconds.
+        # Absolute time keeps the phase independent of the frame rate.
+        travel = elapsed
+        if self.speed == 80 and elapsed >= 9.5:
+            leg, t = divmod(elapsed + 0.5, 10.0)
+            travel = t - 0.5 if t >= 1 else t * t - t + 0.5
+            if int(leg) % 2:
+                travel = 10.0 - travel
+        self.offset = (self.speed * travel) % self.height
+        for row in self.rows:
+            y = self.top + (row[0].row * RUBY_H + self.offset + RUBY_H / 2) % self.height
+            for plate in row:
+                plate.y = y
+
+    def at(self, y):
+        if self.top <= y < self.top + self.height:
+            return self.rows[int((y - self.top - self.offset) % self.height // RUBY_H) % len(self.rows)]
+        return ()
 
 
 class Turret:
@@ -133,10 +180,14 @@ class Base:
         self.bottom = H - sc.ARENA_BAND[1]
         self.rows = int((self.bottom - self.top) // BRICK_H)
         self.y0 = self.top + ((self.bottom - self.top) - self.rows * BRICK_H) / 2.0
-        self.face = course.stop + W - WALL_FROM_RIGHT           # the world x of the face of the wall
+        self.panel_x = course.stop + W - WALL_FROM_RIGHT + COLUMNS * BRICK_W + BELT_WIDTH
         tune = form.tune
         self.columns = tune.columns
-        self.back = self.face + self.columns * BRICK_W
+        self.back = self.panel_x - BELT_WIDTH
+        self.face = self.back - self.columns * BRICK_W
+        belt_level = min(form.loop, sc.LEVEL_MAX) if form.endless else tune.level
+        self.belt = RubyBelt(self, belt_level)
+        self.impacts = []
         self.bricks = []
         for row in range(self.rows):
             for col in range(self.columns):
@@ -145,8 +196,7 @@ class Base:
                 self.bricks.append(Brick(col, row, x, y, rng.randrange(16)))
         self.turrets = [Turret(r, self.face - TURRET_W / 2 + 4, self.y0 + (r + 0.5) * BRICK_H,
                                rng.uniform(*TURRET_FIRST)) for r in tune.turret_rows if r < self.rows]
-        self.boss = Boss(self.back + CHAMBER, (self.top + self.bottom) / 2.0, tune.boss_hp)
-        self.panel_x = self.back + BACK_FROM
+        self.boss = Boss(self.panel_x + CHAMBER, (self.top + self.bottom) / 2.0, tune.boss_hp)
         self.missiles = []
         self.bullets = []
         self.started = False
@@ -154,7 +204,7 @@ class Base:
         self.bullet_in = BULLET_START
         self.dead_for = None                        # seconds since the boss died (None: alive)
         self.done = False
-        self.kills = {"brick": 0, "turret": 0, "wreck": 0, "missile": 0, "boss": 0}
+        self.kills = {"ruby": 0, "brick": 0, "turret": 0, "wreck": 0, "missile": 0, "boss": 0}
 
     # --- asking it
     def row_of(self, y):
@@ -178,6 +228,8 @@ class Base:
         p = game.player
         boss = self.boss
         boss.t += dt
+        if self.impacts:
+            self.impacts = [event for event in self.impacts if boss.t - event[0] < 0.45]
         boss.hit_flash = max(0.0, boss.hit_flash - dt)
         if boss.alive and not boss.dying:
             amp, period = BOSS_SWING
@@ -188,6 +240,7 @@ class Base:
         if not self.started:
             return
         self.fight += dt
+        self.belt.move(self.fight)
         # the turrets fire their missiles
         for t in self.turrets:
             if not t.alive:
@@ -275,6 +328,10 @@ class Base:
             front = self.front_brick(row)
             if front is not None:
                 offer(front, front.box()[0])
+        if x1 + 4 >= self.belt.x and x0 - 4 <= self.panel_x:
+            for plate in self.belt.at(y):
+                if plate.alive:
+                    offer(plate, plate.x - RUBY_W / 2)
         boss = self.boss
         if boss.alive and not boss.dying:
             l, t, r, b = boss.box()
@@ -282,7 +339,7 @@ class Base:
                 offer(boss, l)
         return best
 
-    def hit(self, game, thing):
+    def hit(self, game, thing, shot_y=None):
         """A shot of the ship (or the Phenix form) struck `thing`."""
         f = self.form
         p = game.player
@@ -295,16 +352,19 @@ class Base:
                 f.sparks.append(sc.Spark(l, (t + b) / 2, math.cos(a) * v, math.sin(a) * v, 0.25, 2.0))
             sc._play(snd, "scramble_shield", volume=0.35, x=l - f.cam)
             return
-        if isinstance(thing, Brick):
+        if isinstance(thing, (Brick, RubyPlate)):
+            is_ruby = isinstance(thing, RubyPlate)
+            y = shot_y if is_ruby and shot_y is not None else thing.y
+            self.impacts.append((self.boss.t, thing.x, y, is_ruby))
             thing.alive = False
-            self.kills["brick"] += 1
+            self.kills["ruby" if is_ruby else "brick"] += 1
             game._add_score(p, 1)
             for _ in range(7):                       # (bits of metal: light, a full explosion per brick is too much)
                 a = f.rng.uniform(math.pi * 0.55, math.pi * 1.45)
                 v = f.rng.uniform(90, 260)
-                f.sparks.append(sc.Spark(thing.x - BRICK_W / 2, thing.y, math.cos(a) * v, math.sin(a) * v,
+                f.sparks.append(sc.Spark(thing.box()[0], y, math.cos(a) * v, math.sin(a) * v,
                                          f.rng.uniform(0.2, 0.45), f.rng.uniform(1.5, 3.0)))
-            sc._play(snd, "scramble_brick", volume=0.5, x=thing.x - f.cam)
+            sc._play(snd, "scramble_shield" if is_ruby else "scramble_brick", volume=0.5, x=thing.x - f.cam)
             game.shake_amount = max(getattr(game, "shake_amount", 0.0), 3.0)
         elif isinstance(thing, Turret) and not thing.alive:
             if thing.wreck:                          # the second shot: the wreck blows up and is gone (no points)
@@ -366,6 +426,9 @@ class Base:
             if b.alive:
                 d = math.hypot(b.x - boss.x, b.y - boss.y) / math.hypot(W * 0.4, H * 0.6)
                 b.blow_at = 0.25 + BLOW_TIME * min(1.0, d) + f.rng.uniform(0.0, 0.25)
+        for row in self.belt.rows:
+            for plate in row:
+                plate.blow_at = 0.13 + abs(plate.y - boss.y) * 0.002
         for i, t in enumerate(self.turrets):
             t.blow_at = 0.4 + 0.3 * i if t.alive or t.wreck else None      # (the wrecks go with the base)
 
@@ -377,6 +440,11 @@ class Base:
             boss.death += dt
             if boss.death >= 1.2:
                 boss.alive = False
+        for row in self.belt.rows:
+            for plate in row:
+                if plate.alive and self.dead_for >= plate.blow_at:
+                    plate.alive = False
+                    self.impacts.append((boss.t, plate.x, plate.y, True))
         for b in self.bricks:
             if b.alive and b.blow_at is not None and self.dead_for >= b.blow_at:
                 b.alive = False

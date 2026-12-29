@@ -1,5 +1,12 @@
 # Roadmap — Phenix Rebirth
-Current release: **v2.0.0**
+Current release: **v2.0.1**
+
+## Done in 2.0.1
+
+- Scramble's Bastion bases have a second wall of moving Rubis plates. Shoot through both layers and time your shots as gaps pass the commander. The wall reverses direction from raid five onward.
+- Adventure adds three asteroid families, Spectre scouts, animated planets and new Space War torpedoes. Damaged mothership equipment burns differently depending on what was hit.
+- Reusable artwork speeds up startup, mission selection and retries. The game rebuilds missing or damaged entries in `.art-cache` automatically.
+- End-of-run notices now leave room for the mission list on the Adventure map.
 
 ## Done in 2.0.0
 

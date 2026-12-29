@@ -1,9 +1,9 @@
-@pdf_title Phenix Rebirth — Player Manual v2.0.0
+@pdf_title Phenix Rebirth — Player Manual v2.0.1
 @cover_title PLAYER MANUAL
-@cover_version Version 2.0.0 · English
+@cover_version Version 2.0.1 · English
 @cover_tag Free to play · Open source · MIT
 @header PHENIX REBIRTH
-@footer Phenix Rebirth — Player Manual v2.0.0
+@footer Phenix Rebirth — Player Manual v2.0.1
 @closing No quarter given. No continue forever.
 
 # 1. Overview
@@ -29,7 +29,7 @@ python main.py
 
 Optional Windows build: build_exe.bat (PyInstaller).
 
-Downloads: github.com/Kraran/PhenixRebirth/releases/tag/v2.0.0 · kraran.itch.io/phenix-rebirth
+Downloads: github.com/Kraran/PhenixRebirth/releases/tag/v2.0.1 · kraran.itch.io/phenix-rebirth
 
 # 3. Main menu
 **PLAY** opens the ARCADE GAME screen: the mode (1 player, 2P Hot Seat, 2P Co-op), the difficulty, then the ship select. **ADVENTURE** opens the story mode. **EXTRAS** gathers High Scores, Achievements, Jukebox, Credits, Help and Add-On. **OPTIONS** and **QUIT** complete the menu.
@@ -163,7 +163,7 @@ Optional. Set the ship down gently on a flat zone: gravity pulls, momentum stays
 | Triton | Act 3 | 60 |
 
 ### Raids on the Avioid bases I to V (Scramble)
-Optional. A side-scrolling shoot'em up in the way of Konami's Scramble: fly between the ceiling and the ground (the ship moves freely and fires to the right), dodge or destroy the missile stations, the birds and the comets, then shoot down the red Avioid commander of the base. From the first raid, the gentlest, to the fifth, the full Scramble. Touching the rock costs a life. The dome and the PHENIX form work there.
+Optional. A side-scrolling shoot'em up in the way of Konami's Scramble: fly between the ceiling and the ground (the ship moves freely and fires to the right), dodge or destroy the missile stations, the birds and the comets, then attack Bastion. Break through the bricks and both moving columns of Rubis plates. Fire when a gap lines up with the red commander. From the fifth raid onward the wall reverses every ten seconds. From the first raid, the gentlest, to the fifth, the full Scramble. Touching the rock costs a life. The dome and the PHENIX form work there.
 
 ### EDF - Operation Silent Sentinels I to IV (Space War)
 Place a stealth spy satellite in orbit around each gas giant: Jupiter, Saturn, Uranus, Neptune. The planet in the middle pulls the ship (not the torpedoes), momentum is total and the screen wraps on its four sides. Plasma is useless: 20 antimatter torpedoes, 1 life, 2 or 3 levels. The rings of Saturn are harmless. Each mission is flown once until IV is won; then all four can be played again.

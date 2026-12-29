@@ -1,9 +1,9 @@
-@pdf_title Phenix Rebirth — Manuel du joueur v2.0.0
+@pdf_title Phenix Rebirth — Manuel du joueur v2.0.1
 @cover_title MANUEL DU JOUEUR
-@cover_version Version 2.0.0 · Français
+@cover_version Version 2.0.1 · Français
 @cover_tag Free to play · Open source · MIT
 @header PHENIX REBIRTH
-@footer Phenix Rebirth — Manuel du joueur v2.0.0
+@footer Phenix Rebirth — Manuel du joueur v2.0.1
 @closing No quarter given. No continue forever.
 
 # 1. Présentation
@@ -29,7 +29,7 @@ python main.py
 
 Build Windows optionnel : build_exe.bat (PyInstaller).
 
-Téléchargements : github.com/Kraran/PhenixRebirth/releases/tag/v2.0.0 · kraran.itch.io/phenix-rebirth
+Téléchargements : github.com/Kraran/PhenixRebirth/releases/tag/v2.0.1 · kraran.itch.io/phenix-rebirth
 
 # 3. Menu principal
 **JOUER** ouvre l'écran PARTIE ARCADE : le mode (1 joueur, 2 joueurs Hot Seat, 2 joueurs Coop), la difficulté, puis le choix du vaisseau. **AVENTURE** ouvre le mode histoire. **EXTRAS** regroupe High scores, Hauts faits, Jukebox, Crédits, Aide et Add-On. **OPTIONS** et **QUITTER** complètent le menu.
@@ -163,7 +163,7 @@ Facultatifs. Pose le vaisseau en douceur sur une zone plane : la gravité tire, 
 | Triton | acte 3 | 60 |
 
 ### Raids sur les bases avioïdes I à V (Scramble)
-Facultatifs. Un shoot'em up à défilement horizontal, façon Scramble de Konami : vole entre le plafond et le sol (le vaisseau se déplace librement et tire vers la droite), évite ou détruis les stations de missiles, les oiseaux et les comètes, puis abats le commandant avioïde rouge de la base. Du premier raid, le plus doux, au cinquième, le Scramble complet. Toucher la roche coûte une vie. Le dôme et la forme PHENIX fonctionnent.
+Facultatifs. Un shoot'em up à défilement horizontal, façon Scramble de Konami : vole entre le plafond et le sol (le vaisseau se déplace librement et tire vers la droite), évite ou détruis les stations de missiles, les oiseaux et les comètes, puis attaque Bastion. Perce les briques fixes et les deux colonnes mobiles du mur Rubis. Tire quand une brèche passe devant le commandant rouge. Dès le cinquième raid, le mur change de sens toutes les dix secondes. Du premier raid, le plus doux, au cinquième, le Scramble complet. Toucher la roche coûte une vie. Le dôme et la forme PHENIX fonctionnent.
 
 ### EDF - Opération Sentinelles silencieuses I à IV (Space War)
 Placer un satellite espion furtif en orbite autour de chaque géante gazeuse : Jupiter, Saturne, Uranus, Neptune. La planète au centre attire le vaisseau (pas les torpilles), l'élan est total et l'écran se referme sur ses quatre côtés. Plasma inutile : 20 torpilles à antimatière, 1 vie, 2 ou 3 niveaux. Les anneaux de Saturne sont inoffensifs. Chaque mission se joue une fois jusqu'à la victoire de la IV ; ensuite, les quatre sont rejouables.

@@ -15,11 +15,13 @@ import pygame
 import loading
 import os
 import math
+import shutil
 
 from settings import asset_path, BASE_WIDTH
 from errlog import log_exc
 SOUND_DIR = asset_path("sounds")
 MUSIC_DIR = asset_path("music")
+_FFPROBE = shutil.which("ffprobe")
 
 # Lyra Voss in the jukebox: the three songs of her private concert in the Adventure (the sound of its films, kept in
 # assets/video, so they are not twice in the game), Oldest Fear and When We Looked Up. key: (folder, file, length in seconds)
@@ -182,17 +184,47 @@ class SoundManager:
                 "nostalgie_elise": 199.656,  # 3:19
             }
             self._music_durations.update({k: spec[2] for k, spec in LYRA_MUSIC.items()})
-            for k, path in self._music_paths.items():
-                probed = self._probe_duration(path)
-                if probed and abs(probed - self._music_durations.get(k, probed)) < 8.0:
-                    self._music_durations[k] = probed
-                elif probed and k not in self._music_durations:
-                    self._music_durations[k] = probed
+            self._load_durations()
         except Exception as e:
             print("Sound disabled:", e)
             self.enabled = False
             self._music_paths = {}
             self._music_durations = {}
+
+    def _load_durations(self):
+        """Only probe tracks whose file has changed since the previous launch."""
+        import json
+        import art_cache
+        import safe_io
+        index = art_cache.directory() / "durations.json"
+        try:
+            with index.open(encoding="utf-8") as stream:
+                cached = json.loads(stream.read(16384))
+            if not isinstance(cached, dict):
+                cached = {}
+        except (OSError, ValueError, RecursionError):
+            cached = {}
+        current = {}
+        for key, path in self._music_paths.items():
+            stamp = art_cache.stamp(path)
+            if stamp is None:
+                continue
+            identity = [os.path.basename(path), *stamp]
+            row = cached.get(key)
+            length = row[3] if isinstance(row, list) and len(row) == 4 and row[:3] == identity else None
+            if type(length) not in (float, int) or not 1 < length < 86400:
+                length = self._probe_duration(path)
+                loading.report()
+            if length:
+                current[key] = [*identity, length]
+                if abs(length - self._music_durations.get(key, length)) < 8.0:
+                    self._music_durations[key] = length
+        if current != cached:
+            try:
+                index.parent.mkdir(parents=True, exist_ok=True)
+                safe_io.atomic_write_json(str(index), current)
+            except OSError:
+                pass
 
     def _probe_duration(self, path):
         """Best-effort MP3 length in seconds (ffprobe > mutagen > size estimate). Kept for the file as it is (a new
@@ -210,15 +242,18 @@ class SoundManager:
 
     def _probe_duration_now(self, path):
         try:
+            if not _FFPROBE:
+                raise FileNotFoundError
             import subprocess
             r = subprocess.run(
                 [
-                    "ffprobe", "-v", "error",
+                    _FFPROBE, "-v", "error",
                     "-show_entries", "format=duration",
                     "-of", "default=noprint_wrappers=1:nokey=1",
                     path,
                 ],
                 capture_output=True, text=True, timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if r.returncode == 0 and r.stdout.strip():
                 length = float(r.stdout.strip())

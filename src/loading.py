@@ -51,6 +51,7 @@ class Loading:
         self.shown = 0.0                        # what the bar shows (never goes back)
         self.last = 0.0
         self.drawn = 0
+        self._drawing = False
 
     def __enter__(self):
         global _active
@@ -92,11 +93,12 @@ class Loading:
 
     def tick(self, force=False):
         now = time.perf_counter()
-        if now - self.start < self.delay:
+        if self._drawing or now - self.start < self.delay:
             return
         if not force and now - self.last < FRAME:
             return
         self.last = now
+        self._drawing = True
         try:
             pygame.event.pump()                 # (the window stays alive)
             self.draw(self.progress())
@@ -104,6 +106,10 @@ class Loading:
             self.drawn += 1
         except Exception:
             log_exc("loading.tick")
+        finally:
+            # A slow present (especially with vsync) must leave time for actual loading.
+            self.last = max(self.last, time.perf_counter() - FRAME / 2)
+            self._drawing = False
 
     def _drop_inputs(self):
         """The keys and buttons pressed while it loaded are not played afterwards (closing the window is kept)."""

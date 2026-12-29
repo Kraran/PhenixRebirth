@@ -224,7 +224,11 @@ def morph_sequence(ship, drawn, flight, steps=MORPH_STEPS, flash=False, flash_ra
     if not drawn or any(k is None for k in keys):
         return []
     key = ("morph", tuple(pic_cache.key_of(k) for k in keys), steps, flash, flash_radius, use_flow)
-    return pic_cache.kept(key, lambda: _morph_sequence(keys, steps, flash, flash_radius, use_flow))
+    import art_cache
+    count = 1 + (len(keys) - 1) * (steps + 1)
+    recipe = (1, key, art_cache.stamp(FLOW_FILE) if use_flow else None)
+    return pic_cache.kept(key, lambda: art_cache.sequence(
+        recipe, count, lambda: _morph_sequence(keys, steps, flash, flash_radius, use_flow)))
 
 
 def _morph_sequence(keys, steps, flash, flash_radius, use_flow):

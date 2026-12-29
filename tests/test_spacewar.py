@@ -1329,6 +1329,47 @@ def test_the_torpedoes_of_the_player_are_drawn_as_torpedoes(run):
 
 
 # --- the small asteroid
+def test_space_rocks_mix_all_materials_and_shapes_without_changing_the_flight_rng():
+    rng = random.Random(12)
+    control = random.Random(12)
+    pairs = set()
+    for _ in range(240):
+        rock = sw.SpaceRock(0, 0, 300, 0, rng)
+        pairs.add((rock.family, rock.variant))
+        control.randrange(asteroids.ROCK_VARIANTS)
+        control.uniform(0, 24)
+        control.uniform(6, 14)
+        control.choice((-1, 1))
+        control.uniform(-90, 90)
+    assert pairs == {(m, v) for m in range(3) for v in range(3)}
+    assert rng.getstate() == control.getstate()
+
+
+def test_material_survives_every_spacewar_impact(run):
+    import antimatter
+    import belt_art
+    _launch(run)
+    form = _alone(run)
+    form.rock_in = 999
+    for cause in ("torpedo", "planet", "antimatter"):
+        for material in (belt_art.SELENITE, belt_art.MAGMA, belt_art.GIVRE):
+            form.sparks.clear()
+            x, y = (sw.CX - sw.STAR_R, sw.CY) if cause == "planet" else (900, 500)
+            form.rock = sw.SpaceRock(x, y, 0, 0, random.Random(1))
+            form.rock.family = material
+            if cause == "torpedo":
+                form.torpedoes.append(Torpedo(x, y, 0, 0, "player"))
+            elif cause == "antimatter":
+                antimatter._blast_spacewar(run.game, form, x, y)
+            run.frames(1)
+            assert form.rock is None
+            assert {s.kind for s in form.sparks} == {"dust", "rock", "flash"}
+            assert all(s.family == material for s in form.sparks)
+            assert sum(s.kind == "flash" for s in form.sparks) == 1
+    run.frames(75)
+    assert not form.sparks
+
+
 def test_a_small_asteroid_comes_in_from_outside_the_screen():
     for seed in range(60):
         rock = sw.launch_rock(random.Random(seed))
