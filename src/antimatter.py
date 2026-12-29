@@ -17,6 +17,7 @@ screen is lost (and so is the one the star of SpaceWar stops): there is no secon
     antimatter.draw(game, surface)   the missiles in flight; draw_hud: the reminder of the key
 """
 import math
+import braise
 
 import pygame
 
@@ -24,6 +25,7 @@ import asteroids
 import bindings
 import guardian
 import spacewar
+import spacewar_ordnance as ordnance
 from errlog import log_exc
 from i18n import t
 from settings import BASE_HEIGHT, BASE_WIDTH
@@ -112,6 +114,9 @@ def fire(game, ship):
     arm.count -= 1
     arm.ready = arm.count > 0
     arm.missiles.append(m)
+    sw = spacewar.active(game)
+    if sw is not None:
+        sw.ordnance.add(sw.time, m, "launch", ordnance.OMEGA)
     story = getattr(game, "story", None)
     if story is not None and getattr(game, "adventure", None):
         story.use_missile()                       # one missile less in the hangar (one that is not fired stays for the next mission)
@@ -140,6 +145,10 @@ def tick(game):
                 arm.missiles.remove(m)
                 if hit != "star":
                     blast(game, m.x, m.y)
+                else:
+                    sw = spacewar.active(game)
+                    if sw is not None:
+                        sw.ordnance.add(sw.time, m, "planet", ordnance.OMEGA)
                 break
             if m.gone():
                 arm.missiles.remove(m)
@@ -220,7 +229,7 @@ def blast(game, x, y):
         _blast_asteroids(game, ast, x, y)
     else:
         _blast_waves(game, x, y)
-    game.explosions.append(Blast(x, y, BLAST_RADIUS))
+    game.explosions.append(Blast(x, y, BLAST_RADIUS, omega=sw is not None))
     game.shake_amount = max(game.shake_amount, 26.0)
     try:
         game.sounds.play("explosion_big", x=x)
@@ -249,7 +258,6 @@ def _blast_waves(game, x, y):
     mother = getattr(form, "mothership", None)
     if mother is not None and mother.alive and not mother.dying and _near_rect(mother.get_hitbox(), x, y, BLAST_RADIUS):
         game._add_score(game.player, form.mothership_hit(mother.x))              # (Space Invaders: the miniature saucer)
-        game.explosions.append(game._boom(mother.x, mother.y, kind="gameover"))
     boss = getattr(game, "boss_saucer", None)
     if boss is not None and boss.alive:
         _blast_saucer(game, boss, x, y)
@@ -287,7 +295,7 @@ def _blast_saucer(game, boss, x, y):
                 if cell.supports_equipment(zone):
                     cell.alive = False
             effect = "electric" if getattr(deco, "generator", None) else "flame"
-            game.explosions.append(game._boom(deco.x, deco.y, kind=effect))
+            braise.impact(game, boss, deco, effect)
             game._add_score(ship, game._deco_points())
     for cell in boss.cells:
         if cell.alive and _near_rect(cell.get_hitbox(), x, y, r):
@@ -313,8 +321,7 @@ def _blast_spacewar(game, form, x, y):
             spacewar._kill_bird(game, form, b)
     rock = form.rock
     if rock is not None and math.hypot(x - rock.x, y - rock.y) <= BLAST_RADIUS + rock.radius:
-        form.debris(rock.x, rock.y, "rock", 14, 240, life=(0.5, 1.2), size=(2.0, 4.0))
-        form.rock = None
+        form.break_rock()
 
 
 def _blast_asteroids(game, form, x, y):
@@ -338,7 +345,8 @@ class Blast:
     """The big explosion of the impact: a white flash, a fireball that swells to the reach of the blast, two shock rings
     and embers. It has the interface of the explosions of the game (update, is_finished, draw)."""
 
-    def __init__(self, x, y, reach):
+    def __init__(self, x, y, reach, omega=False):
+        self.omega = omega
         self.x, self.y, self.reach = float(x), float(y), float(reach)
         self.age = 0.0
         a0 = (x * 12.9898 + y * 78.233) % 6.28
@@ -352,6 +360,9 @@ class Blast:
 
     def draw(self, surface):
         if self.is_finished():
+            return
+        if self.omega:
+            ordnance.omega_blast(surface, self)
             return
         t0 = self.age
         u = t0 / BLAST_TIME
@@ -384,13 +395,16 @@ class Blast:
 
 # ------------------------------------------------------------------------------------------------ on screen
 def draw(game, surface):
-    """The missile in flight: the torpedo of SpaceWar, a little bigger."""
+    """Space War uses Lance Omega. Keep the original missile elsewhere."""
     arm = _armory(game)
     if arm is None:
         return
     tip = asteroids.tip_color(game.player)
     for m in arm.missiles:
-        spacewar.draw_torpedo(surface, m.x, m.y, m.ux, m.uy, tip, SIZE)
+        if spacewar.active(game) is not None:
+            ordnance.draw_shot(surface, m, ordnance.OMEGA, tip, SIZE)
+        else:
+            spacewar.draw_torpedo(surface, m.x, m.y, m.ux, m.uy, tip, SIZE)
 
 
 def key_text(t_=t):

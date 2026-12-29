@@ -318,14 +318,20 @@ def init_fonts_and_logo(game):
     game._fps_timer = 0.0
 
     # Animated title logo (frame sequence from LogoPhenix.mp4)
-    game.logo_frames = []
     game.logo_timer = 0.0
     game.logo_index = 0
     game.logo_fps = 12.0
+    if getattr(game, "logo_frames", None):
+        return  # Soft restart: the existing animation is read-only.
+    game.logo_frames = []
     logo_dir = asset_path("logo")
     if os.path.isdir(logo_dir):
-        for name in sorted(os.listdir(logo_dir)):
-            if name.endswith(".png"):
+        import art_cache
+        files = sorted((item.name, art_cache.stamp(item.path)) for item in os.scandir(logo_dir)
+                       if item.name.endswith(".png"))
+
+        def make_logo():
+            for name, _ in files:
                 fp = os.path.join(logo_dir, name)
                 loading.report()
                 try:
@@ -338,6 +344,9 @@ def init_fonts_and_logo(game):
                     game.logo_frames.append(img)
                 except Exception:
                     log_exc("game_init.init_fonts_and_logo")
+            return game.logo_frames
+
+        game.logo_frames = art_cache.sequence(("logo", 2, files), len(files), make_logo)
 
 
 def init_effects_state(game):
@@ -351,13 +360,16 @@ def init_effects_state(game):
     game.FADE_SEC = 5.0 / 60.0
     game.title_timer = 0.0
 
-    game._load_ship_previews()
+    if not getattr(game, "preview_ships", None):
+        game._load_ship_previews()
     game.ship_anim_t = 0.0
     try:
         import asteroids
         import combat_fx
+        import braise
         asteroids.warm_glows()
         combat_fx.warm_blasts()
+        braise.warm()
     except Exception:
         from errlog import log_exc
         log_exc("game_init.warm_glows")

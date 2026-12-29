@@ -2937,7 +2937,13 @@ class StoryHub:
         y = box.y + 62
         # the list scrolls: entries from `first` on, so that the focused row (taller) always fits. The entries are
         # the missions and, between two groups (story, hunts, BONUS), a small heading
-        low = box.bottom - (62 if self._toast_level() == "standard" else 44)      # the rows stop above the toast
+        # Reserve the actual banner, including its frame, before paginating the missions.
+        low = box.bottom - 44
+        if self.toast:
+            plate, img, rect = self._map_banner(medium, small, box)
+            surface.blit(plate, rect)
+            surface.blit(img, img.get_rect(center=rect.center))
+            low = rect.top - 8
         room = low - y
         missions = self.missions()
         focus_i = max(0, min(len(missions) - 1, self.map_index))
@@ -2959,7 +2965,7 @@ class StoryHub:
             note, _col = self._map_note(missions[focus_i])
             focus_h = MAP_ROW_H + 16 + MAP_NOTE_LINE * len(self._map_note_lines(note, box.w - 32 - 80))
         first = 0
-        while first < focus_e and sum(height(e) + 4 for e in entries[first:focus_e]) + focus_h + 4 > room:
+        while first < focus_e and sum(height(e) + 4 for e in entries[first:focus_e]) + focus_h > room:
             first += 1
         if first > 0:
             _text(surface, small, "^", (180, 180, 200), box.y + 38, right=box.right - 28)
@@ -3041,8 +3047,6 @@ class StoryHub:
                 for j, line in enumerate(self._map_note_lines(note, row.w - 80)):
                     _text(surface, self._note_font(), line, note_col, cy + 36 + MAP_NOTE_LINE * j, left=row.x + 48)
             y += row.h + 4
-        if self.toast:
-            self._draw_toast(surface, medium, small, box)
 
     def _map_note(self, mission):
         """The text under the mission under the cursor and its colour: what it needs when it is shut, else its blurb."""
@@ -3071,26 +3075,25 @@ class StoryHub:
             return ""
         return announce.TOAST_LEVEL.get(self.toast_kind, "discreet")
 
-    def _draw_toast(self, surface, medium, small, box):
-        """The message under the list of missions, in the colour of its type (see announce)."""
+    def _map_banner(self, medium, small, box):
+        """Fit both the message and its padding inside the mission column."""
         ctype = announce.TOAST_COLOR.get(self.toast_kind, "info")
         level = self._toast_level()
         font = medium if level == "standard" else small
         col = announce.color_of(ctype)
-        room = box.w - 40
+        room = box.w - 32 - 2 * announce.LEVELS[level]["pad"][0]
         img = _render(font, self.toast, col)
         if font is medium and img.get_width() > room:      # too long for the big size: the small one first
             font, level = small, "discreet"
+            room = box.w - 32 - 2 * announce.LEVELS[level]["pad"][0]
             img = _render(font, self.toast, col)
         if img.get_width() > room:                       # a long line (result + item found) shrinks to fit
             k = room / img.get_width()
             img = pygame.transform.smoothscale(img, (room, max(1, int(img.get_height() * k))))
         spec = announce.LEVELS[level]
         pad_x, pad_y = spec["pad"][0], 3 if level == "standard" else spec["pad"][1]
-        cx, cy = box.centerx, box.bottom - 28
         plate = announce.plate(img.get_width() + 2 * pad_x, img.get_height() + 2 * pad_y, level, col)
-        surface.blit(plate, (cx - plate.get_width() // 2, cy - plate.get_height() // 2))
-        surface.blit(img, (cx - img.get_width() // 2, cy - img.get_height() // 2))
+        return plate, img, plate.get_rect(midbottom=(box.centerx, box.bottom - 14))
 
     def _hull_key(self, sl):
         """Picture key of a hull: the Shield wears the colour chosen in the paint shop."""

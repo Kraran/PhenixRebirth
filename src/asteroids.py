@@ -12,7 +12,7 @@ _update_asteroid) and draws it turned (Player._draw_asteroid). Everything else i
   comes in from OUTSIDE the screen, drifting in (it only starts to wrap around once it is wholly in). After the target
   nothing comes any more (no rock, no saucer) and a rock that is hit is just gone, it no longer breaks in two. When
   the last one is gone the mission ends after a short pause (END_DELAY): no flight up, no level change.
-- THE SAUCER: the miniature saucer of the paint missions (invaders.saucer_image), now and then (about every 20 s,
+- THE SAUCER: a Spectre scout, now and then (about every 20 s,
   so 4 or 5 times in a mission, more in a long one) it crosses the screen zigzagging and fires at the ship, a little
   wide of it. Its shots break the rocks too. No saucer after the target is reached.
 - Shots: at most MAX_SHOTS on the screen, they carry the speed of the ship and die after SHOT_LIFE seconds.
@@ -35,6 +35,8 @@ import random
 
 import pygame
 import combat_fx
+import belt_art
+import spectre_mini
 
 import invaders
 from errlog import log_exc
@@ -58,7 +60,8 @@ MAX_SPEED = 480.0
 SHIP_RADIUS = 22                     # what a rock must touch
 DOME_RADIUS = 52                     # ... when the dome of the Shield is on
 ROCK_RADIUS = {3: 53, 2: 31, 1: 18}  # a share of the picture (the rocks are lumpy balls)
-ROCK_CELL = {3: 132, 2: 78, 1: 44}   # the cell of a picture, per size
+ROCK_CELL = belt_art.CELLS
+# Legacy strips use a 24-unit rotation clock.
 ROCK_FRAMES = 24
 ROCK_VARIANTS = 3                    # the shapes of a rock (tools/make_asteroids.py): lumpy, long, angular; one at random
 ROCK_SPEED = {3: (40.0, 85.0), 2: (70.0, 150.0), 1: (90.0, 190.0)}
@@ -108,7 +111,7 @@ def rock_frames(size, variant):
 
 
 def saucer_frame(age):
-    """The picture of the saucer `age` seconds old (the red parts pulse, as in the paint missions), a bit enlarged."""
+    """Compatibility preview of the old enlarged Invaders miniature."""
     i = invaders.saucer_frame_at(age)
     if i not in _saucer_cache:
         img = invaders.saucer_image(i)
@@ -126,14 +129,15 @@ def wrapped_delta(ax, ay, bx, by):
 
 # ------------------------------------------------------------------ things
 class Rock:
-    def __init__(self, size, x, y, vx, vy, rng, entering=False):
+    def __init__(self, size, x, y, vx, vy, rng, entering=False, family=belt_art.SELENITE):
         self.size = size
+        self.family = family
         self.entering = bool(entering)    # coming in from outside the screen: it does not wrap until it is wholly in
         self.coming = 0.0
         self.x, self.y, self.vx, self.vy = float(x), float(y), float(vx), float(vy)
         self.variant = rng.randrange(ROCK_VARIANTS)
-        self.phase = rng.uniform(0, ROCK_FRAMES)
-        self.spin = rng.uniform(3.0, 7.0) * rng.choice((-1, 1)) * (1.4 if size == 1 else 1.0)    # cells / s
+        self.phase = rng.uniform(0, belt_art.FRAMES)
+        self.spin = rng.uniform(30.0, 70.0) * rng.choice((-1, 1)) * (1.4 if size == 1 else 1.0)
         self.rot = rng.uniform(0, 360)
         self.rspin = rng.uniform(-25.0, 25.0)                                                     # degrees / s
 
@@ -156,7 +160,7 @@ class Rock:
         else:
             self.x = (self.x + self.vx * dt) % BASE_WIDTH
             self.y = (self.y + self.vy * dt) % BASE_HEIGHT
-        self.phase = (self.phase + self.spin * dt) % ROCK_FRAMES
+        self.phase = (self.phase + self.spin * dt) % belt_art.FRAMES
         self.rot = (self.rot + self.rspin * dt) % 360
 
     def delta_to(self, x, y):
@@ -167,9 +171,9 @@ class Rock:
         return wrapped_delta(self.x, self.y, x, y)
 
     def image(self):
-        cells = rock_frames(self.size, self.variant)
-        img = cells[int(self.phase) % len(cells)]
-        return pygame.transform.rotate(img, self.rot) if self.rspin else img
+        cells = belt_art.frames(self.family, self.variant, self.size)
+        img = cells[round(self.phase) % len(cells)]
+        return pygame.transform.rotozoom(img, self.rot, 1.0) if self.rspin else img
 
 
 class Shot:
@@ -190,7 +194,12 @@ class Saucer:
         self.vy = 0.0
         self.age = 0.0
         self.fire_in = 1.2
+        self.visual = spectre_mini.Spectre(self.vx)
         self.alive = True
+
+    @property
+    def draw_y(self):
+        return self.y + math.sin(self.age * 5.0) * 2.0
 
     def update(self, dt, rng):
         before = self.age
@@ -198,7 +207,10 @@ class Saucer:
         if int(self.age / 1.4) != int(before / 1.4):
             self.vy = rng.choice((-110.0, 0.0, 110.0))        # a zigzag, a new heading every 1.4 s
         self.x += self.vx * dt
+        old_y = self.y
         self.y = max(60.0, min(BASE_HEIGHT - 60.0, self.y + self.vy * dt))
+        if dt > 0:
+            self.visual.advance(dt, (self.y - old_y) / dt)
         self.fire_in -= dt
         return self.x < -90 or self.x > BASE_WIDTH + 90        # True: it left the screen
 
@@ -215,6 +227,7 @@ class Spark:
         self.x, self.y, self.vx, self.vy = float(x), float(y), float(vx), float(vy)
         self.life = self.max = float(life)
         self.kind, self.size = kind, float(size)
+        self.family = None
 
 
 # ------------------------------------------------------------------ the formation of the mission
@@ -222,7 +235,7 @@ class AsteroidFormation:
     """The field: rocks, the saucer, the shots, the debris. It looks like a formation without enemies to the rest of
     the game (`all_dead()` says when the mission is won)."""
 
-    def __init__(self, speed_mult=1.0, rng=None, target=TARGET, endless=False):
+    def __init__(self, speed_mult=1.0, rng=None, target=TARGET, endless=False, mission='ast_1'):
         self.enemies = []
         self.bullets = []
         self.swarm = None
@@ -234,12 +247,16 @@ class AsteroidFormation:
         self.rocks = []
         self.shots = []
         self.sparks = []
+        self.wrecks = []
         self.saucers = []                 # on the screen: one, or two at the twin levels of the endless level
         self.time = 0.0
         self.destroyed = 0                # rocks hit so far (every piece counts)
         self.waves = 0                    # 0: the first rocks are not placed yet
         self.fire_cd = 0.0
         self.saucer_in = self.rng.uniform(*SAUCER_FIRST)
+        # A separate stream keeps speeds, saucer timing and split directions unchanged.
+        self.material_rng = random.Random(self.saucer_in)
+        self.weights = belt_art.WEIGHTS['bonus_ast_endless' if endless else mission]
         self.repop = True                 # the field is topped up while the target is not reached
         self.spawn_in = None              # seconds before the next rock comes in (None: the field is full)
         self.end_timer = 0.0              # seconds since the last rock and the saucer are gone (target reached)
@@ -322,6 +339,9 @@ class AsteroidFormation:
         return SAUCER_FIRE_GAP / (1.0 + SAUCER_LEVEL_STEP * (max(1, self.level) - 1))
 
     # --- the field ---
+    def _family(self):
+        return self.material_rng.choices(range(3), weights=self.weights)[0]
+
     def new_wave(self, player=None):
         """The first rocks of the mission (or of a level of the endless level): big ones, at the edges but already in,
         never close to the ship."""
@@ -337,7 +357,7 @@ class AsteroidFormation:
                     break
             a = self.rng.uniform(0, math.tau)
             sp = self.rng.uniform(*ROCK_SPEED[3]) * self.speed_mult
-            self.rocks.append(Rock(3, x, y, math.cos(a) * sp, math.sin(a) * sp, self.rng))
+            self.rocks.append(Rock(3, x, y, math.cos(a) * sp, math.sin(a) * sp, self.rng, family=self._family()))
 
     def spawn_rock(self, player=None):
         """A big rock comes in from OUTSIDE the screen: it starts just beyond an edge (not in front of the ship) and
@@ -361,7 +381,8 @@ class AsteroidFormation:
         ty = self.rng.uniform(BASE_HEIGHT * 0.2, BASE_HEIGHT * 0.8)
         a = math.atan2(ty - y, tx - x) + self.rng.uniform(-0.15, 0.15)
         sp = self.rng.uniform(*ENTER_SPEED) * self.speed_mult
-        self.rocks.append(Rock(3, x, y, math.cos(a) * sp, math.sin(a) * sp, self.rng, entering=True))
+        self.rocks.append(Rock(3, x, y, math.cos(a) * sp, math.sin(a) * sp, self.rng, entering=True,
+                               family=self._family()))
 
     def debris(self, x, y, kind, n, speed, life=(0.4, 1.0), size=(2.0, 5.0)):
         for _ in range(n):
@@ -377,11 +398,14 @@ class AsteroidFormation:
         self.destroyed += 1
         game._add_score(game.player, ROCK_POINTS[rock.size])
         big = rock.size == 3
+        first = len(self.sparks)
         self.debris(rock.x, rock.y, "rock", {3: 22, 2: 14, 1: 9}[rock.size], {3: 190, 2: 220, 1: 240}[rock.size],
                     size=(2.0, 5.0 if rock.size > 1 else 3.5))
         self.debris(rock.x, rock.y, "dust", {3: 12, 2: 8, 1: 5}[rock.size], 70, life=(0.5, 1.1),
                     size=(10.0, 22.0) if big else (7.0, 14.0))
         self.sparks.append(Spark(rock.x, rock.y, 0, 0, 0.22, "flash", 50 if big else 32))
+        for spark in self.sparks[first:]:
+            spark.family = rock.family
         try:
             game.sounds.play("enemy_explosion", volume={3: 0.55, 2: 0.45, 1: 0.35}[rock.size], x=rock.x)
         except Exception:
@@ -391,7 +415,7 @@ class AsteroidFormation:
                 a = self.rng.uniform(0, math.tau)
                 sp = self.rng.uniform(70.0, 150.0) * (1.2 if rock.size == 2 else 1.0) * self.speed_mult
                 self.rocks.append(Rock(rock.size - 1, rock.x, rock.y, rock.vx * 0.6 + math.cos(a) * sp,
-                                       rock.vy * 0.6 + math.sin(a) * sp, self.rng))
+                                       rock.vy * 0.6 + math.sin(a) * sp, self.rng, family=rock.family))
         # (once the target is reached a rock that is hit is just gone: the screen only has to be emptied)
 
     def blow_saucer(self, game, s=None):
@@ -399,11 +423,12 @@ class AsteroidFormation:
         if s is None or s not in self.saucers:
             return
         self.saucers.remove(s)
+        self.wrecks.append(spectre_mini.Wreck(self.time, s.x, s.draw_y, s.vx, s.vy, s.visual.angle(s.age)))
         game._add_score(game.player, SAUCER_POINTS)
-        self.debris(s.x, s.y, "fire", 40, 300, life=(0.4, 1.2), size=(3.0, 8.0))
-        self.debris(s.x, s.y, "spark", 22, 380, life=(0.3, 0.9), size=(2.0, 3.0))
-        self.sparks.append(Spark(s.x, s.y, 0, 0, 0.35, "flash", 90))
-        game.explosions.append(game._boom(s.x, s.y, kind="enemy"))
+        # Preserve the debris RNG schedule. The baked Rubis rupture replaces the large flash.
+        self.debris(s.x, s.draw_y, "fire", 40, 300, life=(0.22, 0.68), size=(0.5, 1.25))
+        self.debris(s.x, s.draw_y, "spark", 22, 380, life=(0.3, 0.9), size=(2.0, 3.0))
+        game.explosions.append(game._boom(s.x + s.vx*.1, s.draw_y + s.vy*.1, kind="enemy", delay_frames=9))
         try:
             if not self.saucers:
                 game.sounds.stop_sfx("saucer_pass", 150)
@@ -415,16 +440,24 @@ class AsteroidFormation:
     def draw(self, surface):
         for r in sorted(self.rocks, key=lambda r: -r.size):
             _blit_wrapped(surface, r.image(), r.x, r.y, wrap=not r.entering)
+        for wreck in self.wrecks:
+            wreck.draw(surface, self.time)
         for s in self.saucers:
-            _blit_wrapped(surface, saucer_frame(s.age), s.x, s.y + math.sin(s.age * 5.0) * 2.0, wrap=False)
+            _blit_wrapped(surface, s.visual.image(s.age, s.fire_in), s.x, s.draw_y, wrap=False)
         for p in self.sparks:
             a = max(0.0, p.life / p.max)
             if p.kind == "dust":
+                if p.family is not None:
+                    belt_art.dust(surface, p, a)
+                    continue
                 c = (int(70 * a), int(62 * a), int(55 * a))
                 pygame.draw.circle(surface, c, (int(p.x), int(p.y)), max(1, int(p.size * (1.7 - a))))
         for p in self.sparks:
             a = max(0.0, p.life / p.max)
             if p.kind == "rock":
+                if p.family is not None:
+                    belt_art.fragment(surface, p, a)
+                    continue
                 c = (int(150 * a + 40), int(135 * a + 35), int(120 * a + 30))
                 pygame.draw.circle(surface, c, (int(p.x), int(p.y)), max(1, int(p.size * (0.5 + 0.5 * a))))
             elif p.kind == "fire":
@@ -432,6 +465,9 @@ class AsteroidFormation:
             elif p.kind == "spark":
                 combat_fx.ember(surface, p.x, p.y, p.vx, p.vy, 3, (255, 198, 85), a)
             elif p.kind == "flash":
+                if p.family is not None:
+                    belt_art.flash(surface, p, a)
+                    continue
                 k = 1.0 - a
                 _add_glow(surface, (255, 150, 40), (p.x, p.y), int(p.size * 2 * (1.0 + 1.2 * k)))
                 if a > 0.55:
@@ -472,13 +508,18 @@ def _ring_map(r):
         import numpy as np
         big = max(int(r), 256)
         big = (big + 127) // 128 * 128
-        pic = pygame.Surface((2 * big + 2, 2 * big + 2))
+        # SDL's filled circles are symmetric about (big - .5, big - .5).
+        # Rasterise one quadrant and reflect it, keeping the two padding pixels.
+        pic = pygame.Surface((big, big))
         pic.fill((0, 0, 0))
         for i in range(big, 0, -1):
-            pygame.draw.circle(pic, (i & 255, i >> 8, 1), (big, big), i)
+            pygame.draw.circle(pic, (i & 255, i >> 8, 1), (0, 0), i)
         a = pygame.surfarray.array3d(pic).astype(np.uint16)
-        rings = a[:, :, 0] | (a[:, :, 1] << 8)
-        rings[a[:, :, 2] == 0] = 0
+        quadrant = a[:, :, 0] | (a[:, :, 1] << 8)
+        rings = np.zeros((2 * big + 2, 2 * big + 2), dtype=np.uint16)
+        rings[big:2*big, big:2*big] = quadrant
+        rings[:big, big:2*big] = quadrant[::-1]
+        rings[:2*big, :big] = rings[:2*big, big:2*big][:, ::-1]
         _RINGS, _RING_R = rings, big
     return _RINGS, _RING_R
 
@@ -667,6 +708,8 @@ def tick(game):
     p = game.player
     dt = game.dt
     form.time += dt
+    if form.wrecks:
+        form.wrecks[:] = [w for w in form.wrecks if form.time - w.start < spectre_mini.BREAK_TIME]
     form.tip = tip_color(p)
     form.started = True
     if form.waves == 0:
@@ -717,6 +760,7 @@ def tick(game):
                 form.saucers.remove(s)
             elif s.fire_in <= 0 and p.alive and not p.dying:
                 s.fire_in = form.saucer_fire_gap()
+                s.visual.fired(s.fire_in)
                 dx, dy = wrapped_delta(s.x, s.y, p.x, p.y)
                 a = math.atan2(dy, dx) + form.rng.uniform(-SAUCER_AIM_ERROR, SAUCER_AIM_ERROR)
                 form.shots.append(Shot(s.x, s.y, math.cos(a) * SAUCER_SHOT_SPEED, math.sin(a) * SAUCER_SHOT_SPEED,

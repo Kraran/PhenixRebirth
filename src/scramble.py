@@ -753,7 +753,7 @@ def tick(game):
             if where == "rock":
                 _destroy(game, form, thing)
             elif where == "base":
-                form.base.hit(game, thing)
+                form.base.hit(game, thing, s.y)
             elif isinstance(thing, scramble_birds.Bird):
                 form.sky.kill_bird(game, thing)
             else:

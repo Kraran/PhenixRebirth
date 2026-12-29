@@ -708,12 +708,12 @@ def test_the_pulse_follows_the_age_of_the_saucer(run):
     m = inv.Mothership(1)
     m.x = 640
     shots = []
-    for age in (0.0, T / 2, T):
+    for age in (0.0, T / 2, T, 0.0):
         m.age = age
         surf = pygame.Surface((1280, 720), pygame.SRCALPHA)
         m.draw(surf)
         shots.append(pygame.image.tobytes(surf, "RGBA"))
-    assert shots[0] != shots[1] and shots[0] == shots[2]
+    assert len(set(shots[:3])) == 3 and shots[0] == shots[3]
 
 
 def test_a_saucer_pulses_as_it_flies(run):
@@ -745,6 +745,10 @@ def test_the_saucer_is_drawn_visibly_on_the_real_screen(run):
 def test_a_dying_saucer_never_spoils_the_picture_of_the_next_ones(run):
     """The fade-out used to be set on the one shared picture: after the first kill every saucer stayed
     nearly see-through (a sound with no saucer to be seen)."""
+    ref = pygame.Surface((1280, 720), pygame.SRCALPHA)
+    first = inv.Mothership(-1)
+    first.x = 640
+    first.draw(ref)
     reference = [pygame.image.tobytes(inv.saucer_image(i), "RGBA") for i in range(inv.SAUCER_PULSE_FRAMES)]
     for age in (0.0, 0.04, 0.08, 0.12, 0.2, 0.29):
         m = inv.Mothership(1)
@@ -759,9 +763,6 @@ def test_a_dying_saucer_never_spoils_the_picture_of_the_next_ones(run):
     n = inv.Mothership(-1)
     n.x = 640
     n.draw(fresh)
-    ref = pygame.Surface((1280, 720), pygame.SRCALPHA)
-    ref.blit(inv.saucer_image(0), (int(640 - inv.SAUCER_W / 2) - inv.SAUCER_GLOW,
-                                   int(inv.SAUCER_Y - inv.SAUCER_H / 2) - inv.SAUCER_GLOW))
     assert pygame.image.tobytes(fresh, "RGBA") == pygame.image.tobytes(ref, "RGBA")
 
 

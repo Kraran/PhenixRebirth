@@ -17,6 +17,7 @@ from settings import *
 from settings import asset_path
 from errlog import log_exc
 import combat_fx
+import braise
 from titane import Titane, solid
 from spectre import RubisShield, Spectre, SpectreCannon, SpectreGenerator, SpectrePort
 
@@ -356,6 +357,7 @@ class BossSaucer:
         self.bird_rate = 1.0
         self._pair_done = set()
         self._build()
+        self.fires = []
         self._guns = [d for d in self.decorations if d.cannon]
         self._generators = [d for d in self.decorations if d.generator]
         self.rubis = (RubisShield(self.band_window, self.purple_cells, self._generators)
@@ -621,6 +623,8 @@ class BossSaucer:
 
     def update(self, dt, player_x=0.0):
         self.time += dt
+        if self.fires:
+            self.fires[:] = [f for f in self.fires if self.time-f.start < braise.COUNT / braise.FPS]
         # Horizontal drift
         self.offset_x += self.direction * self.speed * dt
         if self.offset_x > 50:
@@ -890,6 +894,8 @@ class BossSaucer:
                 self.rubis.draw(surface, self.time, self.offset_x, self.offset_y)
         if not self.boss.dying:
             self._draw_keel_beacon(surface)
+            for fire in self.fires:
+                fire.draw(surface, self.titane, ox, oy, self.time)
         for d in self.decorations:
             if d.alive:
                 mechanism = d.mechanism

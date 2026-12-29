@@ -8,6 +8,7 @@ and behave exactly as before; Game.update() calls them in the same order and
 keeps every early `return` of the original.
 """
 import gyro
+import braise
 import random
 import wingman
 import swarm_bonus
@@ -415,7 +416,7 @@ def player_bullets_vs_enemies(game):
                 elif kind == "deco":
                     ship.destroy_bullet("neutral", index=shot_i)
                     effect = "electric" if getattr(target, "scanner", None) or getattr(target, "generator", None) else "flame"
-                    game.explosions.append(game._boom(target.x, target.y, kind=effect))
+                    braise.impact(game, game.boss_saucer, target, effect)
                     game.shake_amount = 5.0
                     game.sounds.play("enemy_explosion", volume=0.45, x=target.x)
                     game._add_score(ship, game._deco_points())
@@ -524,7 +525,6 @@ def player_bullets_vs_mothership(game):
                 ship.destroy_bullet("valid", index=shot_i)
                 pts = form.mothership_hit(bullet_rect.centerx)
                 game._add_score(ship, pts)
-                game.explosions.append(game._boom(mother.x, mother.y, kind="gameover"))
                 game.shake_amount = 8.0
                 game.sounds.play("explosion_big", x=mother.x)
                 return

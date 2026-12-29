@@ -1,6 +1,6 @@
 # Phenix Rebirth
 
-**Version 2.0.0**
+**Version 2.0.1**
 
 A modern, ultra-responsive PC remake of the classic arcade shooter **Phoenix** (1978 / 1980).
 
@@ -13,6 +13,13 @@ Free to play · Open source · MIT License
 ---
 
 ![Phenix Rebirth](docs/media/PhenixRebirth-loop.gif)
+
+## New in 2.0.1
+
+- Scramble's Bastion bases have a second wall of moving Rubis plates. Shoot through both layers and time your shots as gaps pass the commander. The wall reverses direction from raid five onward.
+- Adventure adds three asteroid families, Spectre scouts, animated planets and new Space War torpedoes. Damaged mothership equipment burns differently depending on what was hit.
+- Reusable artwork speeds up startup, mission selection and retries. The game rebuilds missing or damaged entries in `.art-cache` automatically.
+- End-of-run notices now leave room for the mission list on the Adventure map.
 
 ## New in 2.0.0
 
@@ -68,7 +75,7 @@ Free to play · Open source · MIT License
 
 ## Manuals
 
-Player manuals (PDF, v2.0.0): [Manuel FR](docs/PhenixRebirth-Manuel-FR.pdf) · [Manual EN](docs/PhenixRebirth-Manual-EN.pdf).
+Player manuals (PDF, v2.0.1): [Manuel FR](docs/PhenixRebirth-Manuel-FR.pdf) · [Manual EN](docs/PhenixRebirth-Manual-EN.pdf).
 They are built from `docs/manual/manual_FR.txt` and `manual_EN.txt` by `python docs/manual/build_manual.py` (needs
 `reportlab`, for this tool only). The list of the Adventure missions, [docs/STORY_MISSIONS.md](docs/STORY_MISSIONS.md), is
 written from the code by `python docs/manual/make_story_missions.py`.

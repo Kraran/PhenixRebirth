@@ -288,6 +288,15 @@ def render(source, t, style, canvas, origin, pixels=None):
 
 def frames(source, count, style, canvas, origin):
     """`count` pictures from t = 0 to t = 1 (the last one is empty)."""
+    import art_cache
+    import pic_cache
+    if style is SHIP or style is BIRD:
+        key = ("burn", 1, style is SHIP, canvas, origin, pic_cache.key_of(source))
+        return tuple(art_cache.sequence(key, count, lambda: _frames(source, count, style, canvas, origin)))
+    return _frames(source, count, style, canvas, origin)
+
+
+def _frames(source, count, style, canvas, origin):
     pixels = _pixels(source, style)
     out = []
     for i in range(count):

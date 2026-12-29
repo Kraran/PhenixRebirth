@@ -587,6 +587,23 @@ class Comet:
     SCALE = (0.72, 0.95)
     VARIANTS = ("boreal", "ice")
 
+    @staticmethod
+    def _verify(film):
+        """Avoid inflating 360 frames again when the compressed bytes are identical."""
+        import hashlib
+        import art_cache
+        digest = hashlib.blake2b(film.archive.fp.getbuffer(), digest_size=16).hexdigest()
+        marker = art_cache.directory() / (digest + ".verified")
+        if marker.is_file():
+            return
+        if film.archive.testzip() is not None:
+            raise ValueError("Damaged comet film")
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        except OSError:
+            pass
+
     @classmethod
     def _load(cls, variant="boreal"):
         if cls._frames is None:
@@ -594,8 +611,7 @@ class Comet:
             for name in (*cls.VARIANTS, "solar"):
                 try:
                     film = Orbit({"archive": name + ".zip", "cell": cls.SIZE, "frames": cls.COUNT}, COMET_DIR)
-                    if film.archive.testzip() is not None:
-                        raise ValueError("Damaged comet film")
+                    cls._verify(film)
                     cls._frames[name] = film
                 except (OSError, ValueError, zipfile.BadZipFile, zlib.error):
                     log_exc("starfield.Comet." + name)

@@ -31,9 +31,12 @@ import pygame
 import enemy_motion
 import announce
 import combat_fx
-import sky_light
+import spacewar_giants
+import spacewar_ordnance as ordnance
 
 import asteroids
+import belt_art
+import spectre_mini
 from errlog import log_exc
 from settings import BASE_HEIGHT, BASE_WIDTH, asset_path
 
@@ -229,17 +232,17 @@ def angle_diff(a, b):
 
 
 # ------------------------------------------------------------------ pictures
-def star_image():
+def star_image(planet=None):
     """The picture of the planet of the level (centred on the star; Saturn's is wider: its rings are not in the zone)."""
-    key = ("star", PLANET)
+    planet = planet or PLANET
+    key = ("star", planet)
     img = _frames.get(key)
     if img is None:
-        d = PLANETS[PLANET]
+        d = PLANETS[planet]
         try:
-            img = pygame.image.load(asset_path("sprites", "spacewar", PLANET + ".png")).convert_alpha()
+            img = pygame.image.load(asset_path("sprites", "spacewar", planet + "_poster.png")).convert_alpha()
             if img.get_width() != d["draw"]:
                 img = pygame.transform.smoothscale(img, (d["draw"], d["draw"]))
-            sky_light.sunlight(img, PLANET, d["r"], d["r"])
         except Exception:
             log_exc("spacewar.star_image")
             n = int(d["draw"])
@@ -276,6 +279,9 @@ class Torpedo:
         self.life = TORPEDO_LIFE if owner == "player" else BIRD_TORPEDO_LIFE
         self.age = 0.0
         self.wrap = owner == "player"       # the torpedoes of the birds do NOT come round the screen: they end at the edge
+        self.model = ordnance.LANCE if self.wrap else {
+            2: ordnance.AMBER, SAUCER: ordnance.FULGUR
+        }.get(getattr(owner, "kind", 1), ordnance.RUBY)
 
     def update(self, dt):
         # (not pulled by the star: a straight line; the player's go round the joined screen)
@@ -299,8 +305,11 @@ class SpaceRock:
         self.x, self.y, self.vx, self.vy = float(x), float(y), float(vx), float(vy)
         self.radius = float(asteroids.ROCK_RADIUS[1])
         self.variant = rng.randrange(asteroids.ROCK_VARIANTS)
-        self.phase = rng.uniform(0, asteroids.ROCK_FRAMES)
-        self.spin = rng.uniform(6.0, 14.0) * rng.choice((-1, 1))
+        # Split the existing uniform draw into material and phase. No extra gameplay RNG draw.
+        sample = rng.random() * 3
+        self.family = int(sample)
+        self.phase = (sample - self.family) * belt_art.FRAMES
+        self.spin = rng.uniform(.25, 14 / 24) * belt_art.FRAMES * rng.choice((-1, 1))
         self.rot = 0.0
         self.rspin = rng.uniform(-90.0, 90.0)
         self.inside = False                 # it has been on the screen
@@ -315,7 +324,7 @@ class SpaceRock:
             self.vy += gy * h
             self.x += self.vx * h
             self.y += self.vy * h
-        self.phase = (self.phase + self.spin * dt) % asteroids.ROCK_FRAMES
+        self.phase = (self.phase + self.spin * dt) % belt_art.FRAMES
         self.rot = (self.rot + self.rspin * dt) % 360
         self.age += dt
         if 0 <= self.x < BASE_WIDTH and 0 <= self.y < BASE_HEIGHT:
@@ -331,9 +340,8 @@ class SpaceRock:
         return (self.inside and out) or self.age > 40.0
 
     def image(self):
-        cells = asteroids.rock_frames(1, self.variant)
-        img = cells[int(self.phase) % len(cells)]
-        return pygame.transform.rotate(img, self.rot)
+        cells = belt_art.frames(self.family, self.variant, 1)
+        return pygame.transform.rotozoom(cells[round(self.phase) % len(cells)], self.rot, 1.0)
 
 
 def rock_crashes(x, y, vx, vy):
@@ -385,6 +393,8 @@ class Bird:
         self.torpedoes = SAUCER_TORPEDOES if kind == SAUCER else BIRD_TORPEDOES
         self.fire_cd = rng.uniform(*FIRST_FIRE) / self.scale
         self.phase = rng.uniform(0, 4)
+        self.visual = spectre_mini.Spectre(vx) if kind == SAUCER else None
+        self.signal_in = math.inf
         self.push = False
         self.turn = 0.0
         self.think_in = 0.0
@@ -469,10 +479,9 @@ class Bird:
         return math.atan2(gy * (1.0 - w) + uy * w, gx * (1.0 - w) + ux * w)
 
     def image(self):
-        if self.kind == SAUCER:                      # (the saucer does not turn: it only shows a red flash when it is hit)
-            img = asteroids.saucer_frame(self.phase)
+        if self.kind == SAUCER:
+            img = self.visual.image(self.phase, self.signal_in)
             if self.hit > 0:
-                img = img.copy()
                 k = int(150 * min(1.0, self.hit / HIT_FLASH))
                 img.fill((k, k, k, 0), special_flags=pygame.BLEND_RGB_ADD)
             return img
@@ -505,6 +514,12 @@ class SpaceWarFormation:
         self.birds = []
         self.torpedoes = []
         self.sparks = []
+        self.wrecks = []
+        self.ordnance = ordnance.Effects()
+        self.planet_impact = None
+        if pygame.display.get_surface() is not None:
+            spectre_mini.warm()
+            ordnance.warm()
         self.rock = None                    # the small asteroid that crosses the screen now and then
         self.rock_in = self.rng.uniform(*ROCK_FIRST)
         self.player_torpedoes = PLAYER_TORPEDOES
@@ -579,7 +594,9 @@ class SpaceWarFormation:
         for b in self.birds:
             b.mates = self.birds
         self.torpedoes = []
+        self.ordnance.events.clear()
         self.rock = None
+        self.planet_impact = None
         self.rock_in = self.rng.uniform(*ROCK_FIRST)
         self.player_torpedoes = PLAYER_TORPEDOES
         self.fire_cd = 0.0
@@ -598,6 +615,29 @@ class SpaceWarFormation:
             sp = self.rng.uniform(0.15, 1.0) * speed
             self.sparks.append(asteroids.Spark(x, y, math.cos(a) * sp, math.sin(a) * sp, self.rng.uniform(*life), kind,
                                                self.rng.uniform(*size)))
+
+    def break_rock(self, on_star=False):
+        rock = self.rock
+        if rock is None:
+            return
+        self.rock = None
+        first = len(self.sparks)
+        self.debris(rock.x, rock.y, "rock", 12 if on_star else 14, 220 if on_star else 240,
+                    life=(.5, 1.2), size=(2., 4.))
+        if on_star:
+            self.planet_impact = self.time, math.atan2(rock.y - CY, rock.x - CX)
+            self.debris(rock.x, rock.y, "dust", 6, 90, life=(.3, .7), size=(8., 15.))
+        else:
+            # Derive the dust from the shards to keep the torpedo hit's random sequence.
+            for p in self.sparks[first:first + 5]:
+                self.sparks.append(asteroids.Spark(p.x, p.y, p.vx * .3, p.vy * .3, p.life, "dust", p.size * 3.5))
+        for p in self.sparks[first:]:
+            p.family = rock.family
+            p.vx += rock.vx * .22
+            p.vy += rock.vy * .22
+        flash = asteroids.Spark(rock.x, rock.y, 0, 0, .22, "flash", 32)
+        flash.family = rock.family
+        self.sparks.append(flash)
 
     # --- drawing ---
     def _say(self, surface, text, color, cy):
@@ -639,10 +679,11 @@ class SpaceWarFormation:
         pygame.draw.rect(surface, (230, 70, 50), (x, y, int(w * b.hp / SAUCER_HP), 5))
 
     def draw(self, surface):
-        img = star_image()
         asteroids._add_glow(surface, PLANETS[PLANET]["glow"], (CX, CY), int(STAR_R * 2) + 70)
-        surface.blit(img, (int(CX - img.get_width() / 2), int(CY - img.get_height() / 2)))
+        spacewar_giants.warm(PLANET).draw(surface, (CX, CY), self.time, self.planet_impact)
         self._notices(surface)
+        for wreck in self.wrecks:
+            wreck.draw(surface, self.time, asteroids._blit_wrapped)
         for b in self.birds:
             if b.alive:
                 asteroids._blit_wrapped(surface, b.image(), b.x, b.y)
@@ -654,8 +695,11 @@ class SpaceWarFormation:
         for p in self.sparks:
             a = max(0.0, p.life / p.max)
             if p.kind == "rock":
-                c = (int(150 * a + 40), int(135 * a + 35), int(120 * a + 30))
-                pygame.draw.circle(surface, c, (int(p.x), int(p.y)), max(1, int(p.size * (0.5 + 0.5 * a))))
+                belt_art.fragment(surface, p, a)
+            elif p.kind == "dust":
+                belt_art.dust(surface, p, a)
+            elif p.kind == "flash" and p.family is not None:
+                belt_art.flash(surface, p, a)
             elif p.kind == "fire":
                 asteroids._add_glow(surface, (255, 170, 60), (p.x, p.y), max(4, int(p.size * 7 * a + 4)))
             elif p.kind == "spark":
@@ -663,14 +707,9 @@ class SpaceWarFormation:
             elif p.kind == "flash":
                 k = 1.0 - a
                 asteroids._add_glow(surface, (255, 150, 40), (p.x, p.y), int(p.size * 2 * (1.0 + 1.2 * k)))
+        self.ordnance.draw(surface, self.time)
         for tp in self.torpedoes:
-            sp = math.hypot(tp.vx, tp.vy) or 1.0
-            ux, uy = tp.vx / sp, tp.vy / sp
-            if tp.owner == "player":
-                draw_torpedo(surface, tp.x, tp.y, ux, uy, self.tip)
-            else:
-                asteroids._add_glow(surface, (255, 60, 40), (tp.x, tp.y), 24)
-                pygame.draw.circle(surface, (255, 200, 180), (int(tp.x), int(tp.y)), 3)
+            ordnance.draw_shot(surface, tp, tp.model, self.tip)
 
 
 def draw_torpedo(surface, x, y, ux, uy, tip, k=1.0):
@@ -712,16 +751,17 @@ def active(game):
     return form if isinstance(form, SpaceWarFormation) else None
 
 
-def _boom(game, form, x, y, big=False):
-    game.explosions.append(game._boom(x, y, kind="gameover" if big else "enemy"))
+def _boom(game, form, x, y, big=False, spectre=False):
+    blast = game._boom(x, y, delay_frames=9) if spectre else game._boom(x, y, kind="gameover" if big else "enemy")
+    game.explosions.append(blast)
     game.shake_amount = max(game.shake_amount, 22.0 if big else 8.0)
     try:
         game.sounds.play("explosion_big" if big else "explosion", x=x)
     except Exception:
         log_exc("spacewar._boom")
-    form.debris(x, y, "fire", 30 if big else 22, 300, life=(0.4, 1.2), size=(3.0, 7.0))
+    form.debris(x, y, "fire", 30 if big else 22, 300, life=(0.4, 1.2), size=(.5, 1.25) if spectre else (3.0, 7.0))
     form.debris(x, y, "spark", 14, 360, life=(0.3, 0.9), size=(2.0, 3.0))
-    form.debris(x, y, "flash", 1, 0, life=(0.35, 0.35), size=(40.0, 40.0))
+    form.debris(x, y, "flash", 1, 0, life=(0.35, 0.35), size=(6., 6.) if spectre else (40., 40.))
 
 
 def _kill_player(game, form):
@@ -746,7 +786,10 @@ def _kill_bird(game, form, bird):
         # a Sentinelle mission: the normal points of the bird (blue 10, green 20) or of the boss saucer
         pts = game._boss_kill_points() if bird.kind == SAUCER else game._enemy_kill_points(types.SimpleNamespace(stage=bird.kind))
         game._add_score(game.player, pts)
-    _boom(game, form, bird.x, bird.y)
+    if bird.kind == SAUCER:
+        form.wrecks.append(spectre_mini.Wreck(form.time, bird.x, bird.y, bird.ast_vx, bird.ast_vy,
+                                               bird.visual.angle(bird.phase)))
+    _boom(game, form, bird.x, bird.y, spectre=bird.kind == SAUCER)
 
 
 def _hurt_bird(game, form, bird):
@@ -769,6 +812,7 @@ def _fire(form, owner, ship, mult=1.0, error=0.0):
     reach = 26 if owner == "player" else ship.radius + 9
     form.torpedoes.append(Torpedo(ship.x + ca * reach, ship.y + sa * reach, ship.ast_vx + ca * speed,
                                   ship.ast_vy + sa * speed, owner))
+    form.ordnance.add(form.time, form.torpedoes[-1], "launch")
 
 
 def tick(game):
@@ -780,6 +824,11 @@ def tick(game):
     p = game.player
     dt = game.dt
     form.time += dt
+    form.ordnance.update(form.time)
+    if form.planet_impact and form.time - form.planet_impact[0] >= spacewar_giants.IMPACT_TIME:
+        form.planet_impact = None
+    if form.wrecks:
+        form.wrecks[:] = [w for w in form.wrecks if form.time - w.start < spectre_mini.BREAK_TIME]
     form.level_time += dt
     form.tip = asteroids.tip_color(p)
     if not form.started:
@@ -809,10 +858,18 @@ def tick(game):
         b.phase += dt
         b.hit = max(0.0, b.hit - dt)
         turn, push, fire = b.think(dt, p if player_up else None)
-        if fire and sum(1 for tp in form.torpedoes if tp.owner is b) < (SAUCER_IN_AIR if b.kind == SAUCER else BIRD_IN_AIR):
+        limit = SAUCER_IN_AIR if b.kind == SAUCER else BIRD_IN_AIR
+        available = (fire or b.visual is not None) and sum(1 for tp in form.torpedoes if tp.owner is b) < limit
+        if b.visual is not None:
+            b.visual.advance(dt, max(-110, min(110, b.ast_vy)))
+            ready = player_up and b.torpedoes and not b.danger and not b.coast and available
+            b.signal_in = b.fire_cd if ready else math.inf
+        if fire and available:
             b.fire_cd = BIRD_GAP / b.scale
             b.torpedoes -= 1
             _fire(form, b, b, 1.0, form.rng.uniform(-AIM_ERROR, AIM_ERROR))
+            if b.visual is not None:
+                b.visual.fired(b.fire_cd)
             try:
                 game.sounds.play("enemy_shoot", x=b.x)
             except Exception:
@@ -822,10 +879,13 @@ def tick(game):
     # --- torpedoes and dust
     for tp in form.torpedoes:
         tp.update(dt)
+        if tp.life <= 0 and 0 <= tp.x < BASE_WIDTH and 0 <= tp.y < BASE_HEIGHT:
+            form.ordnance.add(form.time, tp, "fade")
     form.torpedoes = [tp for tp in form.torpedoes if tp.life > 0]
     for tp in list(form.torpedoes):                      # the star stops a torpedo (it does not pull it)
         if math.hypot(tp.x - CX, tp.y - CY) < STAR_R:
             form.torpedoes.remove(tp)
+            form.ordnance.add(form.time, tp, "planet")
             form.debris(tp.x, tp.y, "spark", 6, 200, life=(0.2, 0.5), size=(2.0, 3.0))
             form.debris(tp.x, tp.y, "fire", 3, 120, life=(0.2, 0.5), size=(2.0, 4.0))
     for sp in form.sparks:
@@ -846,6 +906,7 @@ def tick(game):
             dx, dy = asteroids.wrapped_delta(tp.x, tp.y, b.x, b.y)
             if dx * dx + dy * dy < (b.radius + TORPEDO_RADIUS) ** 2:
                 form.torpedoes.remove(tp)
+                form.ordnance.add(form.time, tp, "shield" if b.kind == SAUCER else "ship")
                 _hurt_bird(game, form, b)
                 break
         else:
@@ -853,6 +914,7 @@ def tick(game):
                 dx, dy = asteroids.wrapped_delta(tp.x, tp.y, p.x, p.y)
                 if dx * dx + dy * dy < (PLAYER_RADIUS + TORPEDO_RADIUS) ** 2:
                     form.torpedoes.remove(tp)
+                    form.ordnance.add(form.time, tp, "ship")
                     _kill_player(game, form)
                     player_up = False
     # --- ships against ships (both are lost)
@@ -884,17 +946,17 @@ def tick(game):
     if rock is not None:
         rock.update(dt)
         if rock.on_star():
-            form.debris(rock.x, rock.y, "rock", 12, 220, life=(0.5, 1.2), size=(2.0, 4.0))
-            form.debris(rock.x, rock.y, "fire", 6, 160, life=(0.3, 0.7), size=(3.0, 5.0))
-            form.rock = rock = None
+            form.break_rock(on_star=True)
+            rock = None
         elif rock.gone():
             form.rock = rock = None
     if rock is not None:
         for tp in list(form.torpedoes):
             if math.hypot(tp.x - rock.x, tp.y - rock.y) < rock.radius + TORPEDO_RADIUS:
                 form.torpedoes.remove(tp)
-                form.debris(rock.x, rock.y, "rock", 14, 240, life=(0.5, 1.2), size=(2.0, 4.0))
-                form.rock = rock = None
+                form.ordnance.add(form.time, tp, "rock")
+                form.break_rock()
+                rock = None
                 try:
                     game.sounds.play("explosion", x=tp.x)
                 except Exception:
@@ -1012,13 +1074,8 @@ def _make_preview(key):
         x, y = rng.randint(0, w - 1), rng.randint(0, h - 1)
         b = rng.randint(140, 255)
         surf.set_at((x, y), (b, b, min(255, b + 20)))
-    old = PLANET
-    set_planet(key)
-    try:
-        img = star_image()
-        glow = PLANETS[key]["glow"]
-    finally:
-        set_planet(old)
+    img = star_image(key)
+    glow = PLANETS[key]["glow"]
     asteroids._add_glow(surf, glow, (w / 2, h / 2), img.get_width() // 2 + 50)
     surf.blit(img, (w // 2 - img.get_width() // 2, h // 2 - img.get_height() // 2))
     _PREVIEWS[key] = surf

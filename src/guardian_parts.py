@@ -168,11 +168,13 @@ def _opaque_points(wing, rng, count, margin):
     return found
 
 
-def _wound_wing(wing, level, seed):
+def _wound_wing(wing, level, seed, alpha_mask=None):
     """Burnt holes with glowing edges in the membrane: one tear at 2 HP, several ragged ones at 1 HP."""
     if level == 0:
         return wing
     out = wing.copy()
+    if alpha_mask is None:
+        alpha_mask = _white_alpha(wing)
     rng = random.Random(seed)
     bright = (255, 110 + 40 * (level - 1), 30, 255)
     for x, y in _opaque_points(wing, rng, 1 if level == 1 else 3, 4 if level == 1 else 3):
@@ -183,7 +185,7 @@ def _wound_wing(wing, level, seed):
         rim = pygame.Surface(wing.get_size(), pygame.SRCALPHA)
         pygame.draw.polygon(rim, bright, ragged, 2)
         pygame.draw.polygon(rim, (25, 8, 8, 255), ragged, 1)
-        _clip(rim, wing)
+        rim.blit(alpha_mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         out.blit(rim, (0, 0))
         pygame.draw.polygon(out, (0, 0, 0, 0), [(x + (px - x) * 3 // 4, y + (py - y) * 3 // 4) for px, py in ragged])
     return out
@@ -193,6 +195,10 @@ def _whiten(surf):
     out = surf.copy()
     out.fill((255, 255, 255, 0), special_flags=pygame.BLEND_RGBA_ADD)
     return out
+
+
+def _white_part(part):
+    return Part(_whiten(part.surf), part.ox, part.oy)
 
 
 def _smoke(step):
@@ -218,13 +224,15 @@ class Parts:
                 body = _piece(frame, masks[None])
                 bodies = [_wound_body(body, level) for level in range(LEVELS)]
                 body_row.append([_crop(b) for b in bodies])
-                white_body_row.append([_crop(_whiten(b)) for b in bodies])
+                white_body_row.append([_white_part(b) for b in body_row[-1]])
                 wings, whites = {}, {}
                 for side in SIDES:
                     base = _piece(frame, masks[side])
-                    pics = [_wound_wing(base, level, seed * 7 + (side == "right")) for level in range(LEVELS)]
+                    alpha_mask = _white_alpha(base)
+                    pics = [_wound_wing(base, level, seed * 7 + (side == "right"), alpha_mask)
+                            for level in range(LEVELS)]
                     wings[side] = [_crop(p) for p in pics]
-                    whites[side] = [_crop(_whiten(p)) for p in pics]
+                    whites[side] = [_white_part(p) for p in wings[side]]
                 wing_row.append(wings)
                 white_wing_row.append(whites)
             self.body.append(body_row)

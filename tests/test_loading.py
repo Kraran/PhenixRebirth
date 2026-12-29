@@ -107,7 +107,10 @@ def _spec(g, mid):
 
 
 @pytest.mark.parametrize("mid", ("ch1_sortie", "guardians_1", "bonus_scramble", "lander_deimos"))
-def test_a_mission_starts_behind_the_bar(run, mid, monkeypatch):
+def test_a_mission_starts_behind_the_bar(run, mid, monkeypatch, tmp_path):
+    import art_cache
+    from types import SimpleNamespace
+
     g = run.game
     spec = _spec(g, mid)
     made = []
@@ -118,6 +121,19 @@ def test_a_mission_starts_behind_the_bar(run, mid, monkeypatch):
         made.append(self)
     monkeypatch.setattr(loading.Loading, "__init__", spy)
     monkeypatch.setattr(type(g), "LOADING_DELAY", 0.0)
+    # Exercise a true cold load, even after other tests populated the disk cache.
+    # Simulate work between progress reports instead of depending on runner speed.
+    monkeypatch.setattr(art_cache, "directory", lambda: tmp_path)
+    now = 1.0
+    report = loading.report
+
+    def report_after_work():
+        nonlocal now
+        now += 2 * loading.FRAME
+        report()
+
+    monkeypatch.setattr(loading, "time", SimpleNamespace(perf_counter=lambda: now))
+    monkeypatch.setattr(loading, "report", report_after_work)
     # as at the first launch of a run: nothing made yet by an earlier test (the flames, the textures)
     import guardian, lander_view, scramble_view, ship_burn
     saved = [(c, dict(c)) for c in (guardian._BURN_ART, ship_burn._CACHE, lander_view._CACHE, scramble_view._TEX)]

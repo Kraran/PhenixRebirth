@@ -80,9 +80,19 @@ def lance(surface, x, y, tip, ux=0, uy=-1, length=16, flame=False):
             pygame.draw.polygon(surface, tuple((v+255)//2 for v in tip), [point(5,side), point(9,side*3), point(17,side*2)])
 
 
+_shells = {}
+
+
 @lru_cache(maxsize=224)
 def _blast(radius, cold, frame):
     """Expanding turbulent shell around a contracting white core, in additive RGB."""
+    stamp = _shells.get((radius, cold, frame))
+    if stamp is not None:
+        return stamp
+    return _render_blast(radius, cold, frame)
+
+
+def _render_blast(radius, cold, frame):
     half = radius*2
     x, y = np.mgrid[-half:half+1, -half:half+1].astype('f') / radius
     t = frame / 12
@@ -100,17 +110,21 @@ def _blast(radius, cold, frame):
     rgb = np.empty((*r.shape, 3), dtype='uint8')
     glow = np.exp(-2*r*r)*1.25 + .8*shell
     white = core*320 + streak*125
+    rim = shell**4
     for i in range(3):
-        rgb[:,:,i] = np.minimum(255, heat*(white + glow*colour[i] + shell**4*edge[i]*.53))
+        rgb[:,:,i] = np.minimum(255, heat*(white + glow*colour[i] + rim*edge[i]*.53))
     return pygame.surfarray.make_surface(rgb)
 
 
 def warm_blasts():
     """Prepare the shells actually drawn by Explosion.draw, including boss debris."""
-    for cold, radii in ((False, (*range(8, 16), 28, 42, 48, 70)), (True, (20, 22, 32))):
-        for radius in radii:
-            for frame in range(13):
-                _blast(radius, cold, frame)
+    if not _shells:
+        import art_cache
+        sizes = ((False, (*range(8, 16), 28, 42, 48, 70)), (True, (20, 22, 32)))
+        keys = [(r, cold, frame) for cold, radii in sizes for r in radii for frame in range(13)]
+        frames = art_cache.sequence(("shells", 1, sizes), len(keys),
+                                    lambda: [_render_blast(*key) for key in keys], alpha=False)
+        _shells.update(zip(keys, frames))
     # First shock wave should not have to allocate its buffers mid-frame.
     for side in range(64, 705, 64):
         _scratch(side)
