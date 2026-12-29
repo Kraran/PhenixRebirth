@@ -212,22 +212,26 @@ def test_a_slide_frame_has_the_same_pixels_without_the_starfield(run, monkeypatc
 
 
 # --- the saucer ---
-def test_the_saucer_is_painted_when_the_mission_starts_not_when_it_appears(monkeypatch):
-    inv._CACHE.pop("saucer", None)
-    built = []
-    real = inv._saucer_frame
-    monkeypatch.setattr(inv, "_saucer_frame", lambda level: (built.append(level), real(level))[1])
+def test_the_saucer_is_painted_when_the_mission_starts_not_when_it_appears(run):
+    import spectre_mini as mini
+    mini._frames.cache_clear()
     inv.InvaderFormation(1)
-    assert len(built) == inv.SAUCER_PULSE_FRAMES
-    inv.Mothership(1)
-    inv.saucer_image(3)
-    assert len(built) == inv.SAUCER_PULSE_FRAMES                         # nothing more to paint when it flies in
+    assert mini._frames.cache_info().misses == 3
+    ship = inv.Mothership(1)
+    ship.x = 100
+    ship.draw(run.game.game_surface)
+    mini.Wreck(0, 100, 100, 0, 0, 0).draw(run.game.game_surface, 0.1)
+    assert mini._frames.cache_info().misses == 3
+    assert mini._frames.cache_info().hits >= 3
 
 
-def test_a_second_mission_does_not_paint_the_saucer_again(monkeypatch):
+def test_a_second_mission_does_not_paint_the_saucer_again(run):
+    import spectre_mini as mini
     inv.InvaderFormation(1)
-    monkeypatch.setattr(inv, "_saucer_frame", lambda level: pytest.fail("painted again"))
+    before = mini._frames.cache_info()
     inv.InvaderFormation(2)
+    after = mini._frames.cache_info()
+    assert after.misses == before.misses and after.hits >= before.hits + 3
 
 
 def test_the_text_cache_tells_fonts_apart_even_when_one_is_freed():
